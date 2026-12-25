@@ -1,0 +1,31 @@
+FlyBook — Dual database setup
+================================
+
+Purpose
+  Save every INSERT / UPDATE / DELETE to TWO MySQL databases at the same time.
+  Reads always use the PRIMARY database.
+
+1) Create a second empty MySQL database on your host (InfinityFree, cPanel, etc.)
+
+2) Open config.php and set:
+
+   const DB2_ENABLED = true;
+   const DB_HOST_2   = 'your-second-host';
+   const DB_NAME_2   = 'your-second-db-name';
+   const DB_USER_2   = 'your-second-user';
+   const DB_PASS_2   = 'your-second-password';
+   const DB_PORT_2   = 3306;
+
+3) Keep PRIMARY credentials (DB_HOST, DB_NAME, DB_USER, DB_PASS) as they are.
+
+4) Upload config.php. Open any page once — tables are auto-created on BOTH databases.
+
+5) Test: add a bill, then check both databases in phpMyAdmin — same row should appear.
+
+Notes
+  - If the secondary DB is down, the app still works on primary; secondary errors are logged only.
+  - Auto-increment IDs may differ between DBs if one write fails; business data (names, amounts, dates) is still mirrored.
+  - To disable dual save again: set DB2_ENABLED = false;
+
+Status check in PHP (optional):
+  db2_active()  →  true when secondary is connected

@@ -1,0 +1,6 @@
+{
+  "name": "FlyBook",
+  "description": "Cross-device daily tasks, debit and credit money book, coins, notes, AED cash denomination, and real-time cloud ledger with PDF, Excel, and Markdown import/export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
