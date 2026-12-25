@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, CheckCircle2, FileDown, ShieldCheck, Smartphone } from 'lucide-react';
+import { BookOpen, Check, CheckCircle2, Copy, FileDown, ShieldCheck, Smartphone } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -9,6 +9,22 @@ interface Props {
 
 export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
   const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const unauthorizedDomain = error?.startsWith('UNAUTHORIZED_DOMAIN:')
+    ? error.replace('UNAUTHORIZED_DOMAIN:', '')
+    : null;
+
+  const handleCopyDomain = async () => {
+    if (!unauthorizedDomain) return;
+    try {
+      await navigator.clipboard.writeText(unauthorizedDomain);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // clipboard unavailable
+    }
+  };
 
   const handleClick = async () => {
     setLoading(true);
@@ -74,10 +90,37 @@ export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
               </svg>
               <span>{loading ? 'Signing in...' : 'Continue with Google'}</span>
             </button>
-            {error && (
-              <p className="text-xs text-[#B91C1C] dark:text-red-400" role="alert">
-                {error}
-              </p>
+            {unauthorizedDomain ? (
+              <div
+                className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-2"
+                role="alert"
+              >
+                <p className="font-semibold text-[#B91C1C] dark:text-red-400">
+                  Domain not yet authorized for Google Sign-In
+                </p>
+                <p className="leading-relaxed">
+                  Add this domain in Firebase Console under <strong>Authentication → Settings → Authorized domains</strong>, then try again:
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 min-w-0 truncate rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1.5 font-mono text-[11px] text-slate-900 dark:text-slate-100">
+                    {unauthorizedDomain}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyDomain}
+                    className="inline-flex items-center gap-1 shrink-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    {copied ? <Check className="h-3.5 w-3.5 text-[#15803D]" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              error && (
+                <p className="text-xs text-[#B91C1C] dark:text-red-400" role="alert">
+                  {error}
+                </p>
+              )
             )}
           </div>
 

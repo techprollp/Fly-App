@@ -276,8 +276,18 @@ function FlyBookApp() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in cancelled or blocked.';
-      setAuthError(msg);
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `UNAUTHORIZED_DOMAIN:${window.location.hostname}`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Sign-in popup was blocked by your browser. Please allow popups for this site and try again.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Sign-in was cancelled before completing.');
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or blocked.');
+      }
     }
   };
 
