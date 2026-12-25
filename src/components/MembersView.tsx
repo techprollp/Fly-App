@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { Check, Pencil, Plus, Search, Trash2, Users } from 'lucide-react';
 import { FIELD_LIMITS, type CoinEntry, type CurrencyCode, type MemberEntry } from '../types/flybook';
 import { formatMoney, formatNumber } from '../lib/dateUtils';
 import { createMemberUnique, deleteMember, updateMemberDetails } from '../lib/flybookService';
+import { EntryModal } from './EntryModal';
 
 interface Props {
   uid: string;
@@ -19,6 +20,7 @@ export const MembersView: React.FC<Props> = ({
   members,
   coins,
 }) => {
+  const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
@@ -56,11 +58,25 @@ export const MembersView: React.FC<Props> = ({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [members, search]);
 
-  const resetForm = () => {
+  const resetInputs = () => {
     setEditingMember(null);
     setName('');
     setPhone('');
     setNote('');
+  };
+
+  const openAddModal = () => {
+    resetInputs();
+    setError(null);
+    setFeedback(null);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setEditingMember(null);
+    setError(null);
+    setFeedback(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -78,10 +94,8 @@ export const MembersView: React.FC<Props> = ({
     try {
       if (editingMember) {
         await updateMemberDetails(uid, editingMember.id, { name: cleanName, phone, note }, dualDbEnabled);
-        setFeedback('Member details updated.');
-        resetForm();
+        closeModal();
       } else {
-        // Check duplicate in-memory immediately first
         const existsLocal = members.some((m) => m.nameLower === cleanName.toLowerCase());
         if (existsLocal) {
           setError(`"${cleanName}" is already saved. Duplicate member names cannot be saved.`);
@@ -93,7 +107,7 @@ export const MembersView: React.FC<Props> = ({
           return;
         }
         setFeedback(`Saved "${cleanName}" to Members.`);
-        resetForm();
+        resetInputs();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save member.');
@@ -109,13 +123,14 @@ export const MembersView: React.FC<Props> = ({
     setNote(m.note || '');
     setError(null);
     setFeedback(null);
+    setModalOpen(true);
   };
 
   const handleDelete = async (id: string) => {
     try {
       await deleteMember(uid, id, dualDbEnabled);
       setConfirmDeleteId(null);
-      if (editingMember?.id === id) resetForm();
+      if (editingMember?.id === id) closeModal();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete member.');
     }
@@ -123,97 +138,6 @@ export const MembersView: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
-      {/* Add Member Form — Press Enter to auto-save uniquely */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26]">
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {editingMember ? 'Edit Member' : 'Add Member (Auto-Save Unique)'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Type a name and press Enter to save. Names used in Daily Coins are also auto-saved once. Duplicates are blocked.
-            </p>
-          </div>
-          {editingMember && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300"
-            >
-              <X className="h-3.5 w-3.5" /> Cancel
-            </button>
-          )}
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Member Name
-              </label>
-              <input
-                type="text"
-                value={name}
-                maxLength={FIELD_LIMITS.MEMBER_NAME_MAX}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setError(null);
-                }}
-                placeholder="Type name & press Enter"
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Phone (Optional)
-              </label>
-              <input
-                type="text"
-                value={phone}
-                maxLength={FIELD_LIMITS.MEMBER_PHONE_MAX}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+971 50 ..."
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Note (Optional)
-              </label>
-              <input
-                type="text"
-                value={note}
-                maxLength={FIELD_LIMITS.COIN_NOTE_MAX}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Department or remark"
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
-              />
-            </div>
-          </div>
-
-          {error && (
-            <p className="text-xs font-medium text-[#B91C1C] dark:text-red-400" role="alert">
-              {error}
-            </p>
-          )}
-          {feedback && (
-            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#15803D] dark:text-emerald-400">
-              <Check className="h-3.5 w-3.5" /> {feedback}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 min-h-[42px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{saving ? 'Saving...' : editingMember ? 'Update Member' : 'Save Member'}</span>
-          </button>
-        </form>
-      </section>
-
       {/* Members Directory */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -221,26 +145,46 @@ export const MembersView: React.FC<Props> = ({
             <Users className="h-4 w-4 text-[#1B2A4A] dark:text-slate-300" />
             <span>Saved Members ({members.length})</span>
           </div>
-          <div className="relative w-full sm:w-64">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search members..."
-              className="w-full min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 sm:w-56">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search members..."
+                className="w-full min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Member
+            </button>
           </div>
         </div>
 
         {sortedMembers.length === 0 ? (
-          <div className="px-6 py-12 text-center">
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-              No members saved yet.
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Add a member above or log a Daily Coins entry — unique names save automatically once.
-            </p>
+          <div className="px-6 py-12 text-center space-y-3">
+            <div>
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                No members saved yet.
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Click &ldquo;Add Member&rdquo; or log a Daily Coins entry — unique names save automatically once.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Member
+            </button>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -299,7 +243,7 @@ export const MembersView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => startEdit(m)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white"
+                              className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white cursor-pointer"
                               aria-label="Edit member"
                             >
                               <Pencil className="h-4 w-4" />
@@ -307,7 +251,7 @@ export const MembersView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(m.id)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400"
+                              className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 cursor-pointer"
                               aria-label="Delete member"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -323,11 +267,97 @@ export const MembersView: React.FC<Props> = ({
           </div>
         )}
       </section>
+
       {members.length > 0 && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Combined member coins value: {formatMoney(coins.reduce((s, c) => s + c.totalAmount, 0), currency)}
         </p>
       )}
+
+      {/* Centered Add / Edit Member Modal */}
+      <EntryModal
+        open={modalOpen}
+        title={editingMember ? 'Edit Member' : 'Add Member'}
+        subtitle="Type a name and press Enter to auto-save uniquely (duplicates blocked)."
+        maxWidthClass="max-w-md"
+        onClose={closeModal}
+      >
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+              Member Name
+            </label>
+            <input
+              type="text"
+              autoFocus
+              value={name}
+              maxLength={FIELD_LIMITS.MEMBER_NAME_MAX}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError(null);
+              }}
+              placeholder="Type name & press Enter"
+              required
+              className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+              Phone (Optional)
+            </label>
+            <input
+              type="text"
+              value={phone}
+              maxLength={FIELD_LIMITS.MEMBER_PHONE_MAX}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+971 50 ..."
+              className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+              Note (Optional)
+            </label>
+            <input
+              type="text"
+              value={note}
+              maxLength={FIELD_LIMITS.COIN_NOTE_MAX}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Department or remark"
+              className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+            />
+          </div>
+
+          {error && (
+            <p className="text-xs font-medium text-[#B91C1C] dark:text-red-400" role="alert">
+              {error}
+            </p>
+          )}
+          {feedback && (
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#15803D] dark:text-emerald-400">
+              <Check className="h-3.5 w-3.5" /> {feedback}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={closeModal}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{saving ? 'Saving...' : editingMember ? 'Update Member' : 'Save Member'}</span>
+            </button>
+          </div>
+        </form>
+      </EntryModal>
     </div>
   );
 };

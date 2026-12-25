@@ -610,18 +610,26 @@ function FlyBookApp() {
                   <FlyNcndView
                     uid={uid}
                     accountName={accountName}
+                    selectedDate={selectedDate}
+                    isDayOpen={isDayOpen}
                     currency={currency}
                     dualDbEnabled={dualDbEnabled}
                     bills={bills}
                     settlements={ncndSettlements}
+                    onOpenDayPage={() => navigate('day-open')}
                   />
                 )}
                 {activeTab === 'above-10k' && (
                   <Above10kView
+                    uid={uid}
                     accountName={accountName}
+                    selectedDate={selectedDate}
+                    isDayOpen={isDayOpen}
                     currency={currency}
+                    dualDbEnabled={dualDbEnabled}
                     bills={bills}
                     onOpenNcndPage={() => navigate('fly-ncnd')}
+                    onOpenDayPage={() => navigate('day-open')}
                   />
                 )}
                 {activeTab === 'coins' && (

@@ -1,23 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { Banknote, Check, CheckCircle2, FileDown, Search, X } from 'lucide-react';
+import { Banknote, Check, CheckCircle2, FileDown, Plus, Search } from 'lucide-react';
 import {
   FIELD_LIMITS,
   isFlyNcndBill,
   type BillEntry,
+  type BillType,
   type CurrencyCode,
   type NcndSettlementEntry,
 } from '../types/flybook';
-import { formatMoney, formatNumber, getTodayKey } from '../lib/dateUtils';
-import { saveNcndSettlement } from '../lib/flybookService';
+import { formatMoney, formatNumber, getCurrentTimeHM, getTodayKey } from '../lib/dateUtils';
+import { createBill, saveNcndSettlement } from '../lib/flybookService';
 import { exportNcndPdf } from '../lib/pdfExport';
+import { DayLockBanner } from './DayLockBanner';
+import { EntryModal } from './EntryModal';
 
 interface Props {
   uid: string;
   accountName: string;
+  selectedDate: string;
+  isDayOpen: boolean;
   currency: CurrencyCode;
   dualDbEnabled: boolean;
   bills: BillEntry[];
   settlements: NcndSettlementEntry[];
+  onOpenDayPage: () => void;
 }
 
 interface NcndRow {
@@ -31,10 +37,13 @@ interface NcndRow {
 export const FlyNcndView: React.FC<Props> = ({
   uid,
   accountName,
+  selectedDate,
+  isDayOpen,
   currency,
   dualDbEnabled,
   bills,
   settlements,
+  onOpenDayPage,
 }) => {
   const [filter, setFilter] = useState<'pending' | 'received' | 'all'>('pending');
   const [search, setSearch] = useState('');
@@ -45,6 +54,18 @@ export const FlyNcndView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Add Fly NCND Bill modal state
+  const [addOpen, setAddOpen] = useState(false);
+  const [billType, setBillType] = useState<BillType>('credit');
+  const [billDate, setBillDate] = useState(selectedDate);
+  const [billTime, setBillTime] = useState(getCurrentTimeHM());
+  const [billTitle, setBillTitle] = useState('');
+  const [billAmount, setBillAmount] = useState('');
+  const [billRef, setBillRef] = useState('');
+  const [billNote, setBillNote] = useState('');
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addFeedback, setAddFeedback] = useState<string | null>(null);
 
   const settlementMap = useMemo(() => {
     const map = new Map<string, NcndSettlementEntry>();
@@ -89,6 +110,62 @@ export const FlyNcndView: React.FC<Props> = ({
       );
     });
   }, [rows, filter, search]);
+
+  const openAddModal = () => {
+    setBillType('credit');
+    setBillDate(selectedDate);
+    setBillTime(getCurrentTimeHM());
+    setBillTitle('');
+    setBillAmount('');
+    setBillRef('');
+    setBillNote('');
+    setAddError(null);
+    setAddFeedback(null);
+    setAddOpen(true);
+  };
+
+  const handleAddNcndBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isDayOpen) return;
+    setAddError(null);
+    setAddFeedback(null);
+    const amt = Number(billAmount);
+    if (!billTitle.trim()) {
+      setAddError('Enter particulars / title for this Fly NCND bill.');
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setAddError('Enter a valid positive amount.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await createBill(
+        uid,
+        {
+          date: billDate,
+          time: billTime,
+          type: billType,
+          title: billTitle,
+          category: 'Fly NCND',
+          amount: amt,
+          reference: billRef,
+          note: billNote,
+        },
+        dualDbEnabled
+      );
+      setAddFeedback('Fly NCND bill added to Daily Bills and pending list.');
+      setBillTitle('');
+      setBillAmount('');
+      setBillRef('');
+      setBillNote('');
+      setBillTime(getCurrentTimeHM());
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : 'Unable to save Fly NCND bill.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const openPayDialog = (row: NcndRow, markFull = false) => {
     setActiveBill(row);
@@ -153,6 +230,8 @@ export const FlyNcndView: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
+      {!isDayOpen && <DayLockBanner dateKey={selectedDate} onOpenDayPage={onOpenDayPage} />}
+
       {/* KPI Totals */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-4 sm:p-5">
@@ -195,7 +274,7 @@ export const FlyNcndView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setFilter('pending')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 filter === 'pending'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
@@ -206,7 +285,7 @@ export const FlyNcndView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setFilter('received')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 filter === 'received'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
@@ -217,7 +296,7 @@ export const FlyNcndView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setFilter('all')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 filter === 'all'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
@@ -228,7 +307,7 @@ export const FlyNcndView: React.FC<Props> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-56">
+            <div className="relative flex-1 sm:w-52">
               <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -252,17 +331,38 @@ export const FlyNcndView: React.FC<Props> = ({
             >
               <FileDown className="h-3.5 w-3.5" /> PDF
             </button>
+            <button
+              type="button"
+              disabled={!isDayOpen}
+              onClick={openAddModal}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Fly NCND
+            </button>
           </div>
         </div>
 
         {filtered.length === 0 ? (
-          <div className="px-6 py-12 text-center">
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-              No {filter === 'all' ? '' : filter} Fly NCND bills found.
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Any bill saved in Daily Bills with category &ldquo;Fly NCND&rdquo; (or containing &ldquo;NCND&rdquo; in its title) appears here automatically.
-            </p>
+          <div className="px-6 py-12 text-center space-y-3">
+            <div>
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                No {filter === 'all' ? '' : filter} Fly NCND bills found.
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Click &ldquo;Add Fly NCND&rdquo; here or save a Daily Bill with category &ldquo;Fly NCND&rdquo;.
+              </p>
+            </div>
+            {isDayOpen && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Add Fly NCND
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -393,39 +493,159 @@ export const FlyNcndView: React.FC<Props> = ({
         )}
       </section>
 
-      {/* Cash Received Modal */}
-      {activeBill && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Record Fly NCND Cash Received"
-          onClick={() => setActiveBill(null)}
-        >
-          <form
-            onSubmit={handleSavePayment}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4 shadow-xl"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Cash Received — Fly NCND
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {activeBill.bill.title} · Bill {formatMoney(activeBill.bill.amount, currency)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveBill(null)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      {/* Centered Add Fly NCND Bill Modal */}
+      <EntryModal
+        open={addOpen}
+        title="Add Fly NCND Bill"
+        subtitle="Automatically added to Daily Bills and pending cash list."
+        maxWidthClass="max-w-lg"
+        onClose={() => setAddOpen(false)}
+      >
+        <form onSubmit={handleAddNcndBill} className="p-5 space-y-4">
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
+            <button
+              type="button"
+              onClick={() => setBillType('debit')}
+              className={`px-4 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                billType === 'debit' ? 'bg-[#B91C1C] text-white' : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Debit (Out)
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillType('credit')}
+              className={`px-4 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                billType === 'credit' ? 'bg-[#15803D] text-white' : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Credit (In)
+            </button>
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Date
+              </label>
+              <input
+                type="date"
+                value={billDate}
+                onChange={(e) => setBillDate(e.target.value)}
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Time
+              </label>
+              <input
+                type="time"
+                value={billTime}
+                onChange={(e) => setBillTime(e.target.value)}
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Particulars / Title
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={billTitle}
+                maxLength={FIELD_LIMITS.TITLE_MAX}
+                onChange={(e) => setBillTitle(e.target.value)}
+                placeholder="e.g., Fly NCND Invoice #204"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Amount ({currency})
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                inputMode="decimal"
+                value={billAmount}
+                onChange={(e) => setBillAmount(e.target.value)}
+                placeholder="0.00"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Reference (Optional)
+              </label>
+              <input
+                type="text"
+                value={billRef}
+                maxLength={FIELD_LIMITS.REFERENCE_MAX}
+                onChange={(e) => setBillRef(e.target.value)}
+                placeholder="NCND-102"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={billNote}
+                maxLength={FIELD_LIMITS.BILL_NOTE_MAX}
+                onChange={(e) => setBillNote(e.target.value)}
+                placeholder="Customer or payment remark"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          {addError && <p className="text-xs text-[#B91C1C] dark:text-red-400">{addError}</p>}
+          {addFeedback && (
+            <p className="inline-flex items-center gap-1.5 text-xs text-[#15803D] dark:text-emerald-400">
+              <Check className="h-3.5 w-3.5" /> {addFeedback}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setAddOpen(false)}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={!isDayOpen || saving}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              {saving ? 'Saving...' : 'Save Fly NCND'}
+            </button>
+          </div>
+        </form>
+      </EntryModal>
+
+      {/* Cash Received Modal */}
+      <EntryModal
+        open={Boolean(activeBill)}
+        title="Cash Received — Fly NCND"
+        subtitle={
+          activeBill ? `${activeBill.bill.title} · Bill ${formatMoney(activeBill.bill.amount, currency)}` : undefined
+        }
+        maxWidthClass="max-w-md"
+        onClose={() => setActiveBill(null)}
+      >
+        {activeBill && (
+          <form onSubmit={handleSavePayment} className="p-5 space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                 Cash Received Amount ({currency})
@@ -435,6 +655,7 @@ export const FlyNcndView: React.FC<Props> = ({
                 step="0.01"
                 min="0"
                 inputMode="decimal"
+                autoFocus
                 value={recvAmount}
                 onChange={(e) => setRecvAmount(e.target.value)}
                 required
@@ -475,11 +696,11 @@ export const FlyNcndView: React.FC<Props> = ({
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setActiveBill(null)}
-                className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
+                className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -492,8 +713,8 @@ export const FlyNcndView: React.FC<Props> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </EntryModal>
     </div>
   );
 };

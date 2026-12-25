@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import { FIELD_LIMITS, type CoinEntry, type CurrencyCode, type MemberEntry } from '../types/flybook';
 import { formatMoney, formatNumber } from '../lib/dateUtils';
 import { createCoin, deleteCoin, updateCoin } from '../lib/flybookService';
 import { DayLockBanner } from './DayLockBanner';
+import { EntryModal } from './EntryModal';
 
 interface Props {
   uid: string;
@@ -26,6 +27,7 @@ export const CoinsView: React.FC<Props> = ({
   members,
   onOpenDayPage,
 }) => {
+  const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [memberName, setMemberName] = useState('');
   const [coinCount, setCoinCount] = useState('');
@@ -61,12 +63,26 @@ export const CoinsView: React.FC<Props> = ({
 
   const liveTotal = (Number(coinCount) || 0) * (Number(valuePerCoin) || 0);
 
-  const resetForm = () => {
+  const resetInputs = () => {
     setEditingId(null);
     setMemberName('');
     setCoinCount('');
     setValuePerCoin('1');
     setNote('');
+  };
+
+  const openAddModal = () => {
+    resetInputs();
+    setError(null);
+    setFeedback(null);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setEditingId(null);
+    setError(null);
+    setFeedback(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -90,12 +106,12 @@ export const CoinsView: React.FC<Props> = ({
       };
       if (editingId) {
         await updateCoin(uid, editingId, payload, dualDbEnabled);
-        setFeedback('Coin entry updated.');
+        closeModal();
       } else {
         await createCoin(uid, payload, dualDbEnabled);
-        setFeedback('Coin entry saved.');
+        setFeedback('Coin entry saved. Member name auto-saved.');
+        resetInputs();
       }
-      resetForm();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save coin entry.');
     } finally {
@@ -112,6 +128,7 @@ export const CoinsView: React.FC<Props> = ({
     setNote(c.note || '');
     setFeedback(null);
     setError(null);
+    setModalOpen(true);
   };
 
   const handleDelete = async (id: string) => {
@@ -149,130 +166,38 @@ export const CoinsView: React.FC<Props> = ({
         </div>
       </section>
 
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26]">
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {editingId ? 'Edit Member Coins' : 'Log Member Coins'}
-          </h2>
-          {editingId && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300"
-            >
-              <X className="h-3.5 w-3.5" /> Cancel
-            </button>
-          )}
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Member Name
-              </label>
-              <input
-                type="text"
-                list="flybook-saved-members"
-                value={memberName}
-                disabled={!isDayOpen}
-                maxLength={FIELD_LIMITS.MEMBER_NAME_MAX}
-                onChange={(e) => setMemberName(e.target.value)}
-                placeholder="e.g., Ahmed (auto-saved)"
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A] disabled:opacity-50"
-              />
-              <datalist id="flybook-saved-members">
-                {members.map((m) => (
-                  <option key={m.id} value={m.name} />
-                ))}
-              </datalist>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Coins Count
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                inputMode="decimal"
-                value={coinCount}
-                disabled={!isDayOpen}
-                onChange={(e) => setCoinCount(e.target.value)}
-                placeholder="0"
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A] disabled:opacity-50"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Value per Coin ({currency})
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                inputMode="decimal"
-                value={valuePerCoin}
-                disabled={!isDayOpen}
-                onChange={(e) => setValuePerCoin(e.target.value)}
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A] disabled:opacity-50"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Note (Optional)
-              </label>
-              <input
-                type="text"
-                value={note}
-                disabled={!isDayOpen}
-                maxLength={FIELD_LIMITS.COIN_NOTE_MAX}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Shift or reason"
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A] disabled:opacity-50"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Calculated total:{' '}
-              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {formatMoney(liveTotal, currency)}
-              </span>
-            </p>
-            <button
-              type="submit"
-              disabled={!isDayOpen || saving}
-              className="inline-flex items-center justify-center gap-2 min-h-[42px] rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-sm font-medium px-5 transition-colors cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{saving ? 'Saving...' : editingId ? 'Update Entry' : 'Save Coins'}</span>
-            </button>
-          </div>
-          {error && <p className="text-xs text-[#B91C1C] dark:text-red-400">{error}</p>}
-          {feedback && (
-            <p className="inline-flex items-center gap-1.5 text-xs text-[#15803D] dark:text-emerald-400">
-              <Check className="h-3.5 w-3.5" /> {feedback}
-            </p>
-          )}
-        </form>
-      </section>
-
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
               Coin Entries
             </h2>
+            <button
+              type="button"
+              disabled={!isDayOpen}
+              onClick={openAddModal}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Coins
+            </button>
           </div>
           {dayCoins.length === 0 ? (
-            <p className="px-6 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              No coin entries logged for this date.
-            </p>
+            <div className="px-6 py-12 text-center space-y-3">
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                No coin entries logged for this date.
+              </p>
+              {isDayOpen && (
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Coins
+                </button>
+              )}
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -325,7 +250,7 @@ export const CoinsView: React.FC<Props> = ({
                               type="button"
                               disabled={!isDayOpen}
                               onClick={() => startEdit(c)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white disabled:opacity-30"
+                              className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white disabled:opacity-30 cursor-pointer"
                               aria-label="Edit coin entry"
                             >
                               <Pencil className="h-4 w-4" />
@@ -334,7 +259,7 @@ export const CoinsView: React.FC<Props> = ({
                               type="button"
                               disabled={!isDayOpen}
                               onClick={() => setConfirmDeleteId(c.id)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 disabled:opacity-30"
+                              className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 disabled:opacity-30 cursor-pointer"
                               aria-label="Delete coin entry"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -379,6 +304,117 @@ export const CoinsView: React.FC<Props> = ({
           )}
         </section>
       </div>
+
+      {/* Centered Add / Edit Coins Modal */}
+      <EntryModal
+        open={modalOpen}
+        title={editingId ? 'Edit Member Coins' : 'Log Member Coins'}
+        subtitle="New member names are automatically saved once (duplicates blocked)."
+        maxWidthClass="max-w-lg"
+        onClose={closeModal}
+      >
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Member Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                list="flybook-saved-members"
+                value={memberName}
+                maxLength={FIELD_LIMITS.MEMBER_NAME_MAX}
+                onChange={(e) => setMemberName(e.target.value)}
+                placeholder="e.g., Ahmed (auto-saved)"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+              <datalist id="flybook-saved-members">
+                {members.map((m) => (
+                  <option key={m.id} value={m.name} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Coins Count
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                value={coinCount}
+                onChange={(e) => setCoinCount(e.target.value)}
+                placeholder="0"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Value per Coin ({currency})
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                value={valuePerCoin}
+                onChange={(e) => setValuePerCoin(e.target.value)}
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={note}
+                maxLength={FIELD_LIMITS.COIN_NOTE_MAX}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Shift or reason"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Calculated total:{' '}
+            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+              {formatMoney(liveTotal, currency)}
+            </span>
+          </p>
+
+          {error && <p className="text-xs text-[#B91C1C] dark:text-red-400">{error}</p>}
+          {feedback && (
+            <p className="inline-flex items-center gap-1.5 text-xs text-[#15803D] dark:text-emerald-400">
+              <Check className="h-3.5 w-3.5" /> {feedback}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={closeModal}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={!isDayOpen || saving}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-xs font-medium px-5 transition-colors cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{saving ? 'Saving...' : editingId ? 'Update Entry' : 'Save Coins'}</span>
+            </button>
+          </div>
+        </form>
+      </EntryModal>
     </div>
   );
 };
