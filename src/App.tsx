@@ -1,6 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   CalendarCheck2,
@@ -15,6 +13,7 @@ import {
   PlaneTakeoff,
   ReceiptText,
   Settings,
+  ShieldCheck,
   Sun,
   TrendingUp,
   Unlock,
@@ -25,6 +24,7 @@ import {
   type AppTab,
   type BillEntry,
   type CoinEntry,
+  type CurrencyCode,
   type DayStateEntry,
   type DenominationEntry,
   type MemberEntry,
@@ -32,8 +32,13 @@ import {
   type NoteTaskEntry,
   type UserProfile,
 } from './types/flybook';
-import { auth, db, googleProvider, handleFirestoreError, OperationType, testConnection } from './lib/firebase';
-import { ensureUserProfile } from './lib/flybookService';
+import {
+  api,
+  setSessionToken,
+  subscribeSyncEvents,
+  type AuthStatusResponse,
+  type AuthUser,
+} from './lib/apiClient';
 import { formatDateHuman, formatDateShort, getTodayKey, shiftDateKey } from './lib/dateUtils';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
@@ -49,8 +54,17 @@ import { SettingsView } from './components/SettingsView';
 import { FlyNcndView } from './components/FlyNcndView';
 import { Above10kView } from './components/Above10kView';
 import { MembersView } from './components/MembersView';
+import { UsersAdminView } from './components/UsersAdminView';
 
-const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }> = [
+interface NavItem {
+  id: AppTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
+}
+
+const NAV_ITEMS: NavItem[] = [
   { id: 'bills', label: 'Daily Bills', shortLabel: 'Bills', icon: ReceiptText },
   { id: 'fly-ncnd', label: 'Fly NCND', shortLabel: 'NCND', icon: PlaneTakeoff },
   { id: 'above-10k', label: 'Above 10k', shortLabel: '10k+', icon: TrendingUp },
@@ -60,12 +74,25 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: Re
   { id: 'denomination', label: 'Denomination', shortLabel: 'Cash', icon: Banknote },
   { id: 'day-open', label: 'Day Open / Close', shortLabel: 'Day Open', icon: CalendarCheck2 },
   { id: 'reports', label: 'Reports & Exports', shortLabel: 'Reports', icon: FileBarChart },
+  { id: 'users', label: 'User Management', shortLabel: 'Users', icon: ShieldCheck, adminOnly: true },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings },
 ];
 
+interface BootstrapPayload {
+  settings: { currency: CurrencyCode; dualDbEnabled: boolean; updatedAt: string };
+  bills: BillEntry[];
+  coins: CoinEntry[];
+  notes: NoteTaskEntry[];
+  denominations: DenominationEntry[];
+  dayStates: DayStateEntry[];
+  ncndSettlements: NcndSettlementEntry[];
+  members: MemberEntry[];
+}
+
 function FlyBookApp() {
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('bills');
@@ -80,8 +107,9 @@ function FlyBookApp() {
     }
   });
 
-  // Live Firestore collections (primary source of truth)
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  // Live synced workspace state
+  const [currency, setCurrency] = useState<CurrencyCode>('AED');
+  const [dualDbEnabled, setDualDbEnabled] = useState<boolean>(true);
   const [bills, setBills] = useState<BillEntry[]>([]);
   const [coins, setCoins] = useState<CoinEntry[]>([]);
   const [notes, setNotes] = useState<NoteTaskEntry[]>([]);
@@ -89,7 +117,7 @@ function FlyBookApp() {
   const [dayStates, setDayStates] = useState<DayStateEntry[]>([]);
   const [ncndSettlements, setNcndSettlements] = useState<NcndSettlementEntry[]>([]);
   const [members, setMembers] = useState<MemberEntry[]>([]);
-  const [dataLoading, setDataLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -100,164 +128,109 @@ function FlyBookApp() {
     }
   }, [darkMode]);
 
-  useEffect(() => {
-    void testConnection();
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setUser(u);
+  const checkAuthStatus = useCallback(async () => {
+    try {
+      const status = await api.get<AuthStatusResponse>('/api/auth/status');
+      setNeedsSetup(status.needsSetup);
+    } catch {
+      setNeedsSetup(false);
+    } finally {
       setAuthReady(true);
-      if (u) {
-        try {
-          await ensureUserProfile(u.uid, u.displayName || 'FlyBook User', u.email || '');
-        } catch (err) {
-          console.warn('Profile init warning:', err);
-        }
-      } else {
-        setProfile(null);
-        setBills([]);
-        setCoins([]);
-        setNotes([]);
-        setDenominations([]);
-        setDayStates([]);
-        setNcndSettlements([]);
-        setMembers([]);
-        setDataLoading(false);
-      }
-    });
-    return unsub;
+    }
   }, []);
 
-  const uid = user?.uid ?? null;
-
   useEffect(() => {
-    if (!authReady || !uid) return;
-    setDataLoading(true);
-    let readyCount = 0;
-    const markReady = () => {
-      readyCount += 1;
-      if (readyCount >= 3) setDataLoading(false);
-    };
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
 
-    const unsubProfile = onSnapshot(
-      doc(db, 'users', uid, 'profile', 'info'),
-      (snap) => {
-        if (snap.exists()) setProfile(snap.data() as UserProfile);
+  const loadWorkspace = useCallback(async (silent = false) => {
+    if (!silent) setDataLoading(true);
+    try {
+      const data = await api.get<BootstrapPayload>('/api/bootstrap');
+      setCurrency(data.settings.currency || 'AED');
+      setDualDbEnabled(Boolean(data.settings.dualDbEnabled));
+      setBills(data.bills || []);
+      setCoins(data.coins || []);
+      setNotes(data.notes || []);
+      setDenominations(data.denominations || []);
+      setDayStates(data.dayStates || []);
+      setNcndSettlements(data.ncndSettlements || []);
+      setMembers(data.members || []);
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        setSessionToken(null);
+        setUser(null);
+      }
+    } finally {
+      if (!silent) setDataLoading(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setMoreSheetOpen(false);
+    setSessionToken(null);
+    setUser(null);
+    setBills([]);
+    setCoins([]);
+    setNotes([]);
+    setDenominations([]);
+    setDayStates([]);
+    setNcndSettlements([]);
+    setMembers([]);
+    setActiveTab('bills');
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  // Real-time cross-device sync via Bearer-authenticated SSE stream
+  useEffect(() => {
+    if (!user) return;
+    void loadWorkspace(false);
+    const unsub = subscribeSyncEvents(
+      (collectionName) => {
+        if (collectionName === 'users') {
+          void api
+            .get<{ user: AuthUser }>('/api/auth/me')
+            .then((r) => setUser(r.user))
+            .catch(() => handleSignOut());
+          return;
+        }
+        void loadWorkspace(true);
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/profile/info`)
+      () => handleSignOut()
     );
+    return unsub;
+  }, [user, loadWorkspace, handleSignOut]);
 
-    const billsQuery = query(
-      collection(db, 'users', uid, 'bills'),
-      where('ownerId', '==', uid),
-      limit(500)
-    );
-    const unsubBills = onSnapshot(
-      billsQuery,
-      (snap) => {
-        setBills(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BillEntry, 'id'>) })));
-        markReady();
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/bills`)
-    );
+  const handleLogin = async (username: string, password: string) => {
+    setAuthError(null);
+    try {
+      const res = await api.post<{ token: string; user: AuthUser }>('/api/auth/login', {
+        username,
+        password,
+      });
+      setSessionToken(res.token);
+      setUser(res.user);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+    }
+  };
 
-    const coinsQuery = query(
-      collection(db, 'users', uid, 'coins'),
-      where('ownerId', '==', uid),
-      limit(500)
-    );
-    const unsubCoins = onSnapshot(
-      coinsQuery,
-      (snap) => {
-        setCoins(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CoinEntry, 'id'>) })));
-        markReady();
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/coins`)
-    );
-
-    const notesQuery = query(
-      collection(db, 'users', uid, 'notes'),
-      where('ownerId', '==', uid),
-      limit(500)
-    );
-    const unsubNotes = onSnapshot(
-      notesQuery,
-      (snap) => {
-        setNotes(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NoteTaskEntry, 'id'>) })));
-        markReady();
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/notes`)
-    );
-
-    const denomsQuery = query(
-      collection(db, 'users', uid, 'denominations'),
-      where('ownerId', '==', uid),
-      limit(200)
-    );
-    const unsubDenoms = onSnapshot(
-      denomsQuery,
-      (snap) => {
-        setDenominations(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DenominationEntry, 'id'>) }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/denominations`)
-    );
-
-    const dayStatesQuery = query(
-      collection(db, 'users', uid, 'dayStates'),
-      where('ownerId', '==', uid),
-      limit(200)
-    );
-    const unsubDayStates = onSnapshot(
-      dayStatesQuery,
-      (snap) => {
-        setDayStates(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DayStateEntry, 'id'>) }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/dayStates`)
-    );
-
-    const ncndQuery = query(
-      collection(db, 'users', uid, 'ncndSettlements'),
-      where('ownerId', '==', uid),
-      limit(500)
-    );
-    const unsubNcnd = onSnapshot(
-      ncndQuery,
-      (snap) => {
-        setNcndSettlements(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NcndSettlementEntry, 'id'>) }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/ncndSettlements`)
-    );
-
-    const membersQuery = query(
-      collection(db, 'users', uid, 'members'),
-      where('ownerId', '==', uid),
-      limit(500)
-    );
-    const unsubMembers = onSnapshot(
-      membersQuery,
-      (snap) => {
-        setMembers(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MemberEntry, 'id'>) }))
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/members`)
-    );
-
-    return () => {
-      unsubProfile();
-      unsubBills();
-      unsubCoins();
-      unsubNotes();
-      unsubDenoms();
-      unsubDayStates();
-      unsubNcnd();
-      unsubMembers();
-    };
-  }, [authReady, uid]);
+  const handleSetupAdmin = async (displayName: string, password: string) => {
+    setAuthError(null);
+    try {
+      const res = await api.post<{ token: string; user: AuthUser }>('/api/auth/setup-admin', {
+        username: 'admin',
+        displayName,
+        password,
+      });
+      setSessionToken(res.token);
+      setUser(res.user);
+      setNeedsSetup(false);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to create admin account.');
+    }
+  };
 
   const today = getTodayKey();
   const isDayOpen = useMemo(() => {
@@ -267,36 +240,22 @@ function FlyBookApp() {
     return selectedDate === today;
   }, [dayStates, selectedDate, today]);
 
-  const currency = profile?.currency ?? 'AED';
-  const dualDbEnabled = profile?.dualDbEnabled ?? true;
-  const accountName = profile?.displayName || user?.displayName || user?.email || 'FlyBook User';
+  const visibleNavItems = useMemo(
+    () => NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin'),
+    [user?.role]
+  );
 
-  const handleSignIn = async () => {
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `UNAUTHORIZED_DOMAIN:${window.location.hostname}`
-        );
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('Sign-in popup was blocked by your browser. Please allow popups for this site and try again.');
-      } else if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Sign-in was cancelled before completing.');
-      } else {
-        setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or blocked.');
+  const activeNavMeta = visibleNavItems.find((i) => i.id === activeTab) ?? visibleNavItems[0];
+
+  const profileObj: UserProfile | null = user
+    ? {
+        ownerId: user.id,
+        displayName: user.displayName,
+        email: `${user.username} (${user.role})`,
+        currency,
+        dualDbEnabled,
       }
-    }
-  };
-
-  const handleSignOut = async () => {
-    setMoreSheetOpen(false);
-    await signOut(auth);
-  };
-
-  const activeNavMeta = NAV_ITEMS.find((i) => i.id === activeTab) ?? NAV_ITEMS[0];
+    : null;
 
   if (!authReady) {
     return (
@@ -308,15 +267,22 @@ function FlyBookApp() {
     );
   }
 
-  if (!user || !uid) {
+  if (!user) {
     return (
       <>
         <OfflineBanner />
-        <AuthScreen onSignIn={handleSignIn} error={authError} />
+        <AuthScreen
+          needsSetup={needsSetup}
+          onLogin={handleLogin}
+          onSetupAdmin={handleSetupAdmin}
+          error={authError}
+        />
       </>
     );
   }
 
+  const uid = user.id;
+  const accountName = user.displayName || user.username;
   const navigate = (tab: AppTab) => {
     setActiveTab(tab);
     setMoreSheetOpen(false);
@@ -337,7 +303,7 @@ function FlyBookApp() {
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Primary navigation">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -363,7 +329,9 @@ function FlyBookApp() {
           <div className="flex items-center justify-between gap-2 text-xs">
             <div className="min-w-0">
               <p className="font-medium text-slate-800 dark:text-slate-200 truncate">{accountName}</p>
-              <p className="text-slate-500 dark:text-slate-400 truncate">{currency} · Cloud synced</p>
+              <p className="text-slate-500 dark:text-slate-400 truncate">
+                {user.role === 'admin' ? 'Admin' : 'User'} · {currency}
+              </p>
             </div>
             <button
               type="button"
@@ -402,7 +370,7 @@ function FlyBookApp() {
           </div>
         </header>
 
-        {/* Workspace Toolbar / Desktop Top Header */}
+        {/* Workspace Toolbar */}
         <div className="bg-white dark:bg-[#131A26] border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-4">
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
@@ -422,7 +390,7 @@ function FlyBookApp() {
                   </span>
                 )}
                 <span aria-hidden="true">·</span>
-                <span>{dualDbEnabled ? 'Dual backup on' : 'Cloud primary'}</span>
+                <span>{dualDbEnabled ? 'Dual backup on' : 'Cloud sync on'}</span>
               </p>
             </div>
 
@@ -577,13 +545,16 @@ function FlyBookApp() {
                     onOpenDayPage={() => navigate('day-open')}
                   />
                 )}
+                {activeTab === 'users' && user.role === 'admin' && (
+                  <UsersAdminView currentUser={user} />
+                )}
                 {activeTab === 'settings' && (
                   <SettingsView
                     uid={uid}
-                    profile={profile}
+                    profile={profileObj}
                     darkMode={darkMode}
                     onToggleDark={() => setDarkMode((v) => !v)}
-                    onSignOut={handleSignOut}
+                    onSignOut={async () => handleSignOut()}
                     bills={bills}
                     coins={coins}
                     notes={notes}
@@ -599,36 +570,38 @@ function FlyBookApp() {
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Tab Bar (60px height + safe area) */}
+      {/* Mobile Fixed Bottom Tab Bar */}
       <nav
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
         aria-label="Mobile navigation"
       >
         <div className="grid grid-cols-5 h-[60px]">
-          {NAV_ITEMS.filter((i) => ['bills', 'fly-ncnd', 'above-10k', 'coins'].includes(i.id)).map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigate(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] ${
-                  active
-                    ? 'text-[#1B2A4A] dark:text-sky-400 font-semibold'
-                    : 'text-slate-500 dark:text-slate-400 font-medium'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="text-[10px] leading-tight whitespace-nowrap">{item.shortLabel}</span>
-              </button>
-            );
-          })}
+          {visibleNavItems
+            .filter((i) => ['bills', 'fly-ncnd', 'above-10k', 'coins'].includes(i.id))
+            .map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigate(item.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] ${
+                    active
+                      ? 'text-[#1B2A4A] dark:text-sky-400 font-semibold'
+                      : 'text-slate-500 dark:text-slate-400 font-medium'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="text-[10px] leading-tight whitespace-nowrap">{item.shortLabel}</span>
+                </button>
+              );
+            })}
           <button
             type="button"
             onClick={() => setMoreSheetOpen(true)}
             className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] ${
-              ['members', 'notes', 'denomination', 'day-open', 'reports', 'settings'].includes(activeTab)
+              ['members', 'notes', 'denomination', 'day-open', 'reports', 'users', 'settings'].includes(activeTab)
                 ? 'text-[#1B2A4A] dark:text-sky-400 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 font-medium'
             }`}
@@ -649,13 +622,13 @@ function FlyBookApp() {
           aria-label="More options"
         >
           <div
-            className="w-full rounded-t-3xl bg-white dark:bg-[#131A26] border-t border-slate-200 dark:border-slate-800 p-5 pb-8 space-y-2"
+            className="w-full max-h-[82vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-[#131A26] border-t border-slate-200 dark:border-slate-800 p-5 pb-8 space-y-2"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
             <div className="flex items-center justify-between pb-2">
               <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {accountName}
+                {accountName} · {user.role === 'admin' ? 'Admin' : 'User'}
               </p>
               <button
                 type="button"
@@ -666,25 +639,27 @@ function FlyBookApp() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {NAV_ITEMS.filter((i) => !['bills', 'fly-ncnd', 'above-10k', 'coins'].includes(i.id)).map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigate(item.id)}
-                  className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-medium ${
-                    active
-                      ? 'bg-[#1B2A4A] text-white'
-                      : 'bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            {visibleNavItems
+              .filter((i) => !['bills', 'fly-ncnd', 'above-10k', 'coins'].includes(i.id))
+              .map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${
+                      active
+                        ? 'bg-[#1B2A4A] text-white'
+                        : 'bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
             <button
               type="button"
               onClick={handleSignOut}

@@ -164,7 +164,7 @@ export const SettingsView: React.FC<Props> = ({
           </div>
 
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Signed in as <span className="font-medium text-slate-700 dark:text-slate-200">{profile?.email || '—'}</span>
+            Account: <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{profile?.email || '—'}</span>
           </div>
 
           <div className="flex items-center justify-between py-2 border-t border-slate-100 dark:border-slate-800">
@@ -173,7 +173,7 @@ export const SettingsView: React.FC<Props> = ({
                 Dual-Database Mirroring
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mirror every write from Cloud Firestore to your device&apos;s secondary local backup store.
+                Mirror every write from FlyBook Server Storage to your device&apos;s secondary local backup store.
               </p>
             </div>
             <button
@@ -216,10 +216,10 @@ export const SettingsView: React.FC<Props> = ({
           <Database className="h-5 w-5 text-[#1B2A4A] dark:text-slate-300 shrink-0 mt-0.5" />
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Cloud Storage &amp; Secondary Mirror
+              Server Storage &amp; Secondary Mirror
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Reads always come from the primary cloud database (Firebase Firestore). If the secondary local mirror encounters an error, primary writes continue normally.
+              Reads always come from the primary server database with real-time cross-device sync. If the secondary local mirror encounters an error, primary writes continue normally.
             </p>
           </div>
         </div>
@@ -228,7 +228,7 @@ export const SettingsView: React.FC<Props> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400">Primary Database</p>
             <p className="font-medium text-slate-900 dark:text-slate-100 mt-0.5">
-              Cloud Firestore (Real-Time)
+              FlyBook Server Storage (Real-Time Sync)
             </p>
           </div>
           <div>

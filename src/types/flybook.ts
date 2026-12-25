@@ -14,6 +14,7 @@ export type AppTab =
   | 'denomination'
   | 'day-open'
   | 'reports'
+  | 'users'
   | 'settings';
 
 export type NcndStatus = 'pending' | 'partial' | 'received';

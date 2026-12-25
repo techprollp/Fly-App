@@ -1,39 +1,61 @@
 import React, { useState } from 'react';
-import { BookOpen, Check, CheckCircle2, Copy, FileDown, ShieldCheck, Smartphone } from 'lucide-react';
+import { BookOpen, CheckCircle2, Eye, EyeOff, FileDown, Lock, ShieldCheck, Smartphone, UserCheck } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
-  onSignIn: () => Promise<void>;
+  needsSetup: boolean;
+  onLogin: (username: string, password: string) => Promise<void>;
+  onSetupAdmin: (displayName: string, password: string) => Promise<void>;
   error: string | null;
 }
 
-export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
+export const AuthScreen: React.FC<Props> = ({
+  needsSetup,
+  onLogin,
+  onSetupAdmin,
+  error,
+}) => {
+  const [username, setUsername] = useState('admin');
+  const [displayName, setDisplayName] = useState('Administrator');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
 
-  const unauthorizedDomain = error?.startsWith('UNAUTHORIZED_DOMAIN:')
-    ? error.replace('UNAUTHORIZED_DOMAIN:', '')
-    : null;
-
-  const handleCopyDomain = async () => {
-    if (!unauthorizedDomain) return;
-    try {
-      await navigator.clipboard.writeText(unauthorizedDomain);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // clipboard unavailable
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    if (needsSetup) {
+      if (password.length < 6) {
+        setLocalError('Choose an admin password of at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setLocalError('Passwords do not match.');
+        return;
+      }
+      setLoading(true);
+      try {
+        await onSetupAdmin(displayName, password);
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      if (!username.trim() || !password) {
+        setLocalError('Enter both username and password.');
+        return;
+      }
+      setLoading(true);
+      try {
+        await onLogin(username.trim(), password);
+      } finally {
+        setLoading(false);
+      }
     }
   };
 
-  const handleClick = async () => {
-    setLoading(true);
-    try {
-      await onSignIn();
-    } finally {
-      setLoading(false);
-    }
-  };
+  const activeError = localError || error;
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#0C111B] flex flex-col">
@@ -48,7 +70,7 @@ export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-10 lg:py-16 grid lg:grid-cols-12 gap-12 items-center">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-8 lg:py-14 grid lg:grid-cols-12 gap-12 items-center">
         <div className="lg:col-span-6 space-y-6">
           <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
             Daily Tasks · Money Book · Real-Time Cloud Sync
@@ -57,81 +79,137 @@ export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
             className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#111827] dark:text-white leading-[1.1]"
             style={{ textWrap: 'balance' }}
           >
-            Your daily ledger, synced across every device.
+            {needsSetup ? 'Set up your admin account.' : 'Sign in to FlyBook.'}
           </h1>
           <p className="text-base text-slate-600 dark:text-slate-300 max-w-xl leading-relaxed">
-            Manage daily debit and credit bills, member coins, tasks, notes, and AED cash denominations on Android, iOS, and desktop with real-time cloud storage and instant PDF, Excel, and Markdown reports.
+            {needsSetup
+              ? 'First-time setup: create the administrator password for the "admin" account. Once saved, the admin can create and manage all user accounts.'
+              : 'Access your daily bills, Fly NCND settlements, Above 10k ledger, coins, members, notes, and AED denomination synced across Android, iOS, and desktop.'}
           </p>
 
-          <div className="pt-2 space-y-3 max-w-sm">
-            <button
-              type="button"
-              onClick={handleClick}
-              disabled={loading}
-              className="w-full inline-flex items-center justify-center gap-3 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-60 text-white font-medium text-sm px-5 py-3.5 transition-colors cursor-pointer"
-            >
-              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#ffffff"
-                  d="M21.8 12.23c0-.7-.06-1.37-.18-2.02H12v3.83h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.46Z"
-                />
-                <path
-                  fill="#e2e8f0"
-                  d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10 10 0 0 0 12 22Z"
-                />
-                <path
-                  fill="#cbd5e1"
-                  d="M6.3 13.74A6 6 0 0 1 6 12c0-.61.1-1.2.3-1.74V7.62H2.89A10 10 0 0 0 2 12c0 1.61.39 3.14 1.08 4.48l3.22-2.74Z"
-                />
-                <path
-                  fill="#ffffff"
-                  d="M12 6.06c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 2.99 14.74 2 12 2A10 10 0 0 0 2.89 7.62l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2Z"
-                />
-              </svg>
-              <span>{loading ? 'Signing in...' : 'Continue with Google'}</span>
-            </button>
-            {unauthorizedDomain ? (
-              <div
-                className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-2"
-                role="alert"
-              >
-                <p className="font-semibold text-[#B91C1C] dark:text-red-400">
-                  Domain not yet authorized for Google Sign-In
-                </p>
-                <p className="leading-relaxed">
-                  Add this domain in Firebase Console under <strong>Authentication → Settings → Authorized domains</strong>, then try again:
-                </p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 min-w-0 truncate rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1.5 font-mono text-[11px] text-slate-900 dark:text-slate-100">
-                    {unauthorizedDomain}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={handleCopyDomain}
-                    className="inline-flex items-center gap-1 shrink-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    {copied ? <Check className="h-3.5 w-3.5 text-[#15803D]" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copied ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              error && (
-                <p className="text-xs text-[#B91C1C] dark:text-red-400" role="alert">
-                  {error}
-                </p>
-              )
-            )}
-          </div>
+          <form
+            onSubmit={handleSubmit}
+            className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4"
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold font-display text-[#1B2A4A] dark:text-slate-100">
+              {needsSetup ? <UserCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              <span>{needsSetup ? 'First-Run Admin Setup' : 'Account Login'}</span>
+            </div>
 
-          <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm text-slate-600 dark:text-slate-400">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Username
+              </label>
+              <input
+                type="text"
+                value={needsSetup ? 'admin' : username}
+                readOnly={needsSetup}
+                autoComplete="username"
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="admin"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 read-only:bg-slate-50 dark:read-only:bg-slate-800/60 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+
+            {needsSetup && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  Admin Display Name
+                </label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  required
+                  className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                {needsSetup ? 'Choose Admin Password' : 'Password'}
+              </label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setLocalError(null);
+                  }}
+                  placeholder={needsSetup ? 'Minimum 6 characters' : 'Enter your password'}
+                  required
+                  className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-10 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {needsSetup && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  Confirm Password
+                </label>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  autoComplete="new-password"
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    setLocalError(null);
+                  }}
+                  placeholder="Re-enter password"
+                  required
+                  className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                />
+              </div>
+            )}
+
+            {activeError && (
+              <p className="text-xs font-medium text-[#B91C1C] dark:text-red-400" role="alert">
+                {activeError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full min-h-[44px] rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-60 text-white font-medium text-sm transition-colors cursor-pointer"
+            >
+              {loading
+                ? needsSetup
+                  ? 'Creating Admin...'
+                  : 'Signing in...'
+                : needsSetup
+                  ? 'Save Admin Password & Enter'
+                  : 'Sign In'}
+            </button>
+
+            {!needsSetup && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
+                New user accounts are created and managed by an administrator.
+              </p>
+            )}
+          </form>
+
+          <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-sm text-slate-600 dark:text-slate-400">
             <div className="flex items-center gap-2.5">
               <Smartphone className="h-4 w-4 shrink-0 text-[#1B2A4A] dark:text-slate-300" />
               <span>Installable PWA for iOS &amp; Android</span>
             </div>
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#1B2A4A] dark:text-slate-300" />
-              <span>Private cloud + local backup mirror</span>
+              <span>Admin-managed user access</span>
             </div>
             <div className="flex items-center gap-2.5">
               <BookOpen className="h-4 w-4 shrink-0 text-[#1B2A4A] dark:text-slate-300" />
@@ -144,14 +222,14 @@ export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
           </div>
         </div>
 
-        <div className="lg:col-span-6">
+        <div className="lg:col-span-6 hidden lg:block">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] overflow-hidden">
             <div className="bg-[#1B2A4A] px-6 py-4 flex items-center justify-between text-white">
               <div>
                 <p className="font-display font-semibold text-base">Daily Report</p>
-                <p className="text-xs text-slate-300">Sample ledger layout · AED</p>
+                <p className="text-xs text-slate-300">Real-time shared workspace · AED</p>
               </div>
-              <span className="text-xs font-mono text-slate-200">Bills · Coins · Notes</span>
+              <span className="text-xs font-mono text-slate-200">Bills · NCND · 10k+</span>
             </div>
             <div className="p-6 space-y-5">
               <div className="grid grid-cols-3 gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -174,18 +252,17 @@ export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
                   </p>
                 </div>
               </div>
-
               <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-between py-1">
+                <div className="flex items-center justify-between">
                   <div>
                     <p className="font-medium text-slate-900 dark:text-slate-100">Client invoice settlement</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">09:30 · Credit · Collection</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">09:30 · Credit · Fly NCND</p>
                   </div>
                   <span className="font-mono font-medium text-[#15803D] dark:text-emerald-400 tabular-nums">
                     +1,850.00
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-1 border-t border-slate-100 dark:border-slate-800 pt-3">
+                <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3">
                   <div>
                     <p className="font-medium text-slate-900 dark:text-slate-100">Stationery &amp; delivery</p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">11:15 · Debit · Expense</p>
@@ -195,7 +272,6 @@ export const AuthScreen: React.FC<Props> = ({ onSignIn, error }) => {
                   </span>
                 </div>
               </div>
-
               <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-2 text-xs text-slate-600 dark:text-slate-400">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D] dark:text-emerald-400 shrink-0" />
