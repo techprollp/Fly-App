@@ -1,4 +1,4 @@
-const CACHE_NAME = 'flybook-shell-v1';
+const CACHE_NAME = 'flybook-shell-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -31,15 +31,18 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  // Bypass external API/auth/Firestore requests
+  // Always bypass external origins, API routes, SSE streams, and the service worker itself
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/api' || url.pathname === '/sw.js') return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+          }
           return response;
         })
         .catch(() => caches.match('/index.html'))
@@ -60,3 +63,4 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+

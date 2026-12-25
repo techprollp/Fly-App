@@ -1,5 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  writeBatch,
+} from 'firebase/firestore';
+import {
   Banknote,
   CalendarCheck2,
   ChevronLeft,
@@ -31,14 +47,16 @@ import {
   type NcndSettlementEntry,
   type NoteTaskEntry,
   type UserProfile,
+  type WorkspaceUser,
 } from './types/flybook';
 import {
-  api,
-  setSessionToken,
-  subscribeSyncEvents,
-  type AuthStatusResponse,
-  type AuthUser,
-} from './lib/apiClient';
+  auth,
+  db,
+  normalizeUsername,
+  testConnection,
+  USERNAME_RE,
+  usernameToEmail,
+} from './lib/firebase';
 import { formatDateHuman, formatDateShort, getTodayKey, shiftDateKey } from './lib/dateUtils';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
@@ -78,21 +96,61 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings },
 ];
 
-interface BootstrapPayload {
-  settings: { currency: CurrencyCode; dualDbEnabled: boolean; updatedAt: string };
-  bills: BillEntry[];
-  coins: CoinEntry[];
-  notes: NoteTaskEntry[];
-  denominations: DenominationEntry[];
-  dayStates: DayStateEntry[];
-  ncndSettlements: NcndSettlementEntry[];
-  members: MemberEntry[];
+function mapFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/operation-not-allowed') {
+    return 'Enable Email/Password sign-in in Firebase Console (Authentication → Sign-in method) for project halogen-essence-kc43l.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Invalid username or password.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'That admin username already exists in Firebase Auth. Sign in with its password instead.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password must be at least 6 characters.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many failed attempts. Please wait a minute and try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error. Check your internet connection and try again.';
+  }
+  return err instanceof Error ? err.message : 'Unable to sign in.';
+}
+
+async function claimFirstAdmin(uid: string, username: string, displayName: string): Promise<void> {
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'workspaceUsers', uid), {
+    uid,
+    username,
+    displayName: displayName.trim().slice(0, 100) || 'Administrator',
+    role: 'admin',
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'workspaceMeta', 'bootstrap'), {
+    initialized: true,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'workspaceSettings', 'main'), {
+    currency: 'AED',
+    dualDbEnabled: true,
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
 }
 
 function FlyBookApp() {
   const [authReady, setAuthReady] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const [user, setUser] = useState<WorkspaceUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('bills');
@@ -107,7 +165,7 @@ function FlyBookApp() {
     }
   });
 
-  // Live synced workspace state
+  // Live synced workspace state (Cloud Firestore onSnapshot)
   const [currency, setCurrency] = useState<CurrencyCode>('AED');
   const [dualDbEnabled, setDualDbEnabled] = useState<boolean>(true);
   const [bills, setBills] = useState<BillEntry[]>([]);
@@ -128,49 +186,11 @@ function FlyBookApp() {
     }
   }, [darkMode]);
 
-  const checkAuthStatus = useCallback(async () => {
-    try {
-      const status = await api.get<AuthStatusResponse>('/api/auth/status');
-      setNeedsSetup(status.needsSetup);
-    } catch {
-      setNeedsSetup(false);
-    } finally {
-      setAuthReady(true);
-    }
-  }, []);
-
   useEffect(() => {
-    void checkAuthStatus();
-  }, [checkAuthStatus]);
-
-  const loadWorkspace = useCallback(async (silent = false) => {
-    if (!silent) setDataLoading(true);
-    try {
-      const data = await api.get<BootstrapPayload>('/api/bootstrap');
-      setCurrency(data.settings.currency || 'AED');
-      setDualDbEnabled(Boolean(data.settings.dualDbEnabled));
-      setBills(data.bills || []);
-      setCoins(data.coins || []);
-      setNotes(data.notes || []);
-      setDenominations(data.denominations || []);
-      setDayStates(data.dayStates || []);
-      setNcndSettlements(data.ncndSettlements || []);
-      setMembers(data.members || []);
-    } catch (err) {
-      const status = (err as { status?: number })?.status;
-      if (status === 401) {
-        setSessionToken(null);
-        setUser(null);
-      }
-    } finally {
-      if (!silent) setDataLoading(false);
-    }
+    void testConnection();
   }, []);
 
-  const handleSignOut = useCallback(() => {
-    setMoreSheetOpen(false);
-    setSessionToken(null);
-    setUser(null);
+  const clearWorkspaceState = useCallback(() => {
     setBills([]);
     setCoins([]);
     setNotes([]);
@@ -178,57 +198,182 @@ function FlyBookApp() {
     setDayStates([]);
     setNcndSettlements([]);
     setMembers([]);
-    setActiveTab('bills');
-    void checkAuthStatus();
-  }, [checkAuthStatus]);
+    setUser(null);
+    setDataLoading(false);
+  }, []);
 
-  // Real-time cross-device sync via Bearer-authenticated SSE stream
+  // Auth readiness & bootstrap detection
   useEffect(() => {
-    if (!user) return;
-    void loadWorkspace(false);
-    const unsub = subscribeSyncEvents(
-      (collectionName) => {
-        if (collectionName === 'users') {
-          void api
-            .get<{ user: AuthUser }>('/api/auth/me')
-            .then((r) => setUser(r.user))
-            .catch(() => handleSignOut());
+    const checkBootstrap = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'workspaceMeta', 'bootstrap'));
+        setNeedsSetup(!snap.exists());
+      } catch {
+        setNeedsSetup(false);
+      }
+    };
+
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setFirebaseUid(null);
+        clearWorkspaceState();
+        await checkBootstrap();
+        setAuthReady(true);
+        return;
+      }
+
+      setFirebaseUid(fbUser.uid);
+      setAuthReady(true);
+    });
+
+    return unsub;
+  }, [clearWorkspaceState]);
+
+  // Listen to current user's workspace RBAC record (locks out immediately if disabled/deleted)
+  useEffect(() => {
+    if (!firebaseUid) return;
+    setDataLoading(true);
+    const unsub = onSnapshot(
+      doc(db, 'workspaceUsers', firebaseUid),
+      async (snap) => {
+        if (!snap.exists()) {
+          // Check if workspace has not been bootstrapped yet — if so, allow auto-claim for existing Auth admin
+          try {
+            const bootSnap = await getDoc(doc(db, 'workspaceMeta', 'bootstrap'));
+            if (!bootSnap.exists()) {
+              setNeedsSetup(true);
+              setUser(null);
+              setDataLoading(false);
+              return;
+            }
+          } catch {
+            // fall through to sign-out message
+          }
+          setAuthError('Your account does not have workspace access. Contact an administrator.');
+          await signOut(auth).catch(() => {});
+          clearWorkspaceState();
           return;
         }
-        void loadWorkspace(true);
+        const profile = snap.data() as WorkspaceUser;
+        if (!profile.active) {
+          setAuthError('This account has been disabled by an administrator.');
+          await signOut(auth).catch(() => {});
+          clearWorkspaceState();
+          return;
+        }
+        setAuthError(null);
+        setNeedsSetup(false);
+        setUser(profile);
       },
-      () => handleSignOut()
+      (err) => {
+        setAuthError(err.message || 'Unable to verify workspace access.');
+        setDataLoading(false);
+      }
     );
     return unsub;
-  }, [user, loadWorkspace, handleSignOut]);
+  }, [firebaseUid, clearWorkspaceState]);
 
-  const handleLogin = async (username: string, password: string) => {
+  // Real-time Firestore listeners once signed in & active
+  useEffect(() => {
+    if (!user) return;
+    setDataLoading(false);
+
+    const unsubs = [
+      onSnapshot(doc(db, 'workspaceSettings', 'main'), (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.currency) setCurrency(data.currency as CurrencyCode);
+          if (typeof data.dualDbEnabled === 'boolean') setDualDbEnabled(data.dualDbEnabled);
+        }
+      }),
+      onSnapshot(query(collection(db, 'wsBills'), limit(1000)), (snap) => {
+        setBills(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BillEntry, 'id'>) })));
+      }),
+      onSnapshot(query(collection(db, 'wsCoins'), limit(1000)), (snap) => {
+        setCoins(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CoinEntry, 'id'>) })));
+      }),
+      onSnapshot(query(collection(db, 'wsNotes'), limit(1000)), (snap) => {
+        setNotes(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NoteTaskEntry, 'id'>) })));
+      }),
+      onSnapshot(query(collection(db, 'wsDenominations'), limit(365)), (snap) => {
+        setDenominations(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DenominationEntry, 'id'>) }))
+        );
+      }),
+      onSnapshot(query(collection(db, 'wsDayStates'), limit(365)), (snap) => {
+        setDayStates(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DayStateEntry, 'id'>) }))
+        );
+      }),
+      onSnapshot(query(collection(db, 'wsNcndSettlements'), limit(1000)), (snap) => {
+        setNcndSettlements(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NcndSettlementEntry, 'id'>) }))
+        );
+      }),
+      onSnapshot(query(collection(db, 'wsMembers'), limit(1000)), (snap) => {
+        setMembers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MemberEntry, 'id'>) })));
+      }),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [user]);
+
+  const handleSignOut = useCallback(async () => {
+    setMoreSheetOpen(false);
+    setActiveTab('bills');
+    await signOut(auth).catch(() => {});
+    clearWorkspaceState();
+  }, [clearWorkspaceState]);
+
+  const handleLogin = async (rawUsername: string, password: string) => {
     setAuthError(null);
+    const username = normalizeUsername(rawUsername);
+    if (!USERNAME_RE.test(username)) {
+      setAuthError('Enter a valid username (3–32 characters).');
+      return;
+    }
     try {
-      const res = await api.post<{ token: string; user: AuthUser }>('/api/auth/login', {
-        username,
-        password,
-      });
-      setSessionToken(res.token);
-      setUser(res.user);
+      const cred = await signInWithEmailAndPassword(auth, usernameToEmail(username), password);
+      // If first-run setup wasn't finished yet and user signed in to pre-created admin Auth account, claim bootstrap
+      const bootSnap = await getDoc(doc(db, 'workspaceMeta', 'bootstrap'));
+      if (!bootSnap.exists()) {
+        await claimFirstAdmin(cred.user.uid, username, 'Administrator');
+      }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+      setAuthError(mapFirebaseAuthError(err));
     }
   };
 
   const handleSetupAdmin = async (displayName: string, password: string) => {
     setAuthError(null);
     try {
-      const res = await api.post<{ token: string; user: AuthUser }>('/api/auth/setup-admin', {
-        username: 'admin',
-        displayName,
-        password,
-      });
-      setSessionToken(res.token);
-      setUser(res.user);
+      let uid = auth.currentUser?.uid;
+      if (!uid) {
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          usernameToEmail('admin'),
+          password
+        );
+        uid = cred.user.uid;
+      }
+      await claimFirstAdmin(uid, 'admin', displayName);
       setNeedsSetup(false);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to create admin account.');
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        try {
+          const cred = await signInWithEmailAndPassword(auth, usernameToEmail('admin'), password);
+          await claimFirstAdmin(cred.user.uid, 'admin', displayName);
+          setNeedsSetup(false);
+          return;
+        } catch (loginErr) {
+          setAuthError(mapFirebaseAuthError(loginErr));
+          return;
+        }
+      }
+      setAuthError(mapFirebaseAuthError(err));
     }
   };
 
@@ -249,7 +394,7 @@ function FlyBookApp() {
 
   const profileObj: UserProfile | null = user
     ? {
-        ownerId: user.id,
+        ownerId: user.uid,
         displayName: user.displayName,
         email: `${user.username} (${user.role})`,
         currency,
@@ -281,7 +426,7 @@ function FlyBookApp() {
     );
   }
 
-  const uid = user.id;
+  const uid = user.uid;
   const accountName = user.displayName || user.username;
   const navigate = (tab: AppTab) => {
     setActiveTab(tab);
@@ -551,10 +696,11 @@ function FlyBookApp() {
                 {activeTab === 'settings' && (
                   <SettingsView
                     uid={uid}
+                    isAdmin={user.role === 'admin'}
                     profile={profileObj}
                     darkMode={darkMode}
                     onToggleDark={() => setDarkMode((v) => !v)}
-                    onSignOut={async () => handleSignOut()}
+                    onSignOut={handleSignOut}
                     bills={bills}
                     coins={coins}
                     notes={notes}

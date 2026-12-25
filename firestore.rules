@@ -21,16 +21,35 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function bootstrapPath() {
+      return /databases/$(database)/documents/workspaceMeta/bootstrap;
     }
 
-    function isOwner(userId) {
-      return isVerified() && request.auth.uid == userId;
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/workspaceUsers/$(uid);
+    }
+
+    function isBootstrapped() {
+      return exists(bootstrapPath());
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(userDocPath(request.auth.uid))
+        && get(userDocPath(request.auth.uid)).data.active == true;
+    }
+
+    function isActiveAdmin() {
+      return isActiveUser()
+        && get(userDocPath(request.auth.uid)).data.role == 'admin';
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 32 && u.matches('^[a-z0-9._\\-]+$');
     }
 
     function isValidDateStr(d) {
@@ -54,23 +73,30 @@ service cloud.firestore {
     }
 
     // ---------- Validation Blueprints ----------
-    function isValidProfile(data, userId) {
-      return data.keys().hasAll(['ownerId', 'displayName', 'email', 'currency', 'dualDbEnabled', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'currency', 'dualDbEnabled', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
-        && isValidId(data.ownerId)
+    function isValidWorkspaceUser(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidUsername(data.username)
         && isBoundedString(data.displayName, 1, 100)
-        && isBoundedString(data.email, 0, 150)
-        && data.currency in ['AED', 'USD', 'EUR', 'GBP', 'SAR', 'INR']
-        && data.dualDbEnabled is bool
+        && data.role in ['admin', 'user']
+        && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidBill(data, userId) {
+    function isValidSettings(data) {
+      return data.keys().hasAll(['currency', 'dualDbEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['currency', 'dualDbEnabled', 'updatedAt'])
+        && data.currency in ['AED', 'USD', 'EUR', 'GBP', 'SAR', 'INR']
+        && data.dualDbEnabled is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBill(data) {
       return data.keys().hasAll(['ownerId', 'date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && isValidTimeStr(data.time)
@@ -84,10 +110,9 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidCoin(data, userId) {
+    function isValidCoin(data) {
       return data.keys().hasAll(['ownerId', 'date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && isBoundedString(data.memberName, 1, 100)
@@ -99,10 +124,9 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidNoteTask(data, userId) {
+    function isValidNoteTask(data) {
       return data.keys().hasAll(['ownerId', 'date', 'title', 'content', 'isTask', 'completed', 'priority', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'date', 'title', 'content', 'isTask', 'completed', 'priority', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && isBoundedString(data.title, 1, 160)
@@ -131,10 +155,9 @@ service cloud.firestore {
         && isNonNegNumber(counts.d025, 1000000);
     }
 
-    function isValidDenomination(data, userId, dateKey) {
+    function isValidDenomination(data, dateKey) {
       return data.keys().hasAll(['ownerId', 'date', 'counts', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'date', 'counts', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && data.date == dateKey
@@ -145,10 +168,9 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidDayState(data, userId, dateKey) {
+    function isValidDayState(data, dateKey) {
       return data.keys().hasAll(['ownerId', 'date', 'status', 'note', 'updatedBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'date', 'status', 'note', 'updatedBy', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && data.date == dateKey
@@ -159,10 +181,9 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidNcndSettlement(data, userId, billId) {
+    function isValidNcndSettlement(data, billId) {
       return data.keys().hasAll(['ownerId', 'billId', 'billAmount', 'cashReceived', 'receivedDate', 'status', 'note', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'billId', 'billAmount', 'cashReceived', 'receivedDate', 'status', 'note', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && data.billId == billId
         && isValidId(data.billId)
@@ -175,10 +196,9 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidMember(data, userId) {
+    function isValidMember(data) {
       return data.keys().hasAll(['ownerId', 'name', 'nameLower', 'phone', 'note', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'name', 'nameLower', 'phone', 'note', 'createdAt', 'updatedAt'])
-        && data.ownerId == userId
         && isValidId(data.ownerId)
         && isBoundedString(data.name, 1, 100)
         && isBoundedString(data.nameLower, 1, 100)
@@ -188,171 +208,223 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // ---------- User-Isolated Collections ----------
-    match /users/{userId} {
-      allow read, write: if false;
+    // ---------- Non-PII First-Run Bootstrap Marker ----------
+    match /workspaceMeta/{docId} {
+      allow get: if docId == 'bootstrap';
+      allow list: if false;
+      allow create: if isSignedIn()
+        && docId == 'bootstrap'
+        && !isBootstrapped()
+        && incoming().keys().hasAll(['initialized', 'createdAt'])
+        && incoming().keys().hasOnly(['initialized', 'createdAt'])
+        && incoming().initialized == true
+        && incoming().createdAt == request.time
+        && getAfter(userDocPath(request.auth.uid)).data.role == 'admin'
+        && getAfter(userDocPath(request.auth.uid)).data.active == true;
+      allow update, delete: if false;
+    }
 
-      // Profile & PII (strictly owner-only)
-      match /profile/{docId} {
-        allow get: if isOwner(userId) && isValidId(docId) && docId == 'info';
-        allow list: if false;
-        allow create: if isOwner(userId)
-          && isValidId(docId)
-          && docId == 'info'
-          && isValidProfile(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidId(docId)
-          && docId == 'info'
-          && isValidProfile(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'currency', 'dualDbEnabled', 'updatedAt']);
-        allow delete: if false;
-      }
+    // ---------- Admin-Managed Workspace Users (RBAC) ----------
+    match /workspaceUsers/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isActiveAdmin());
+      allow list: if isActiveAdmin();
+      allow create: if isValidId(userId)
+        && isValidWorkspaceUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // First-run atomic admin claim
+          (
+            isSignedIn()
+            && request.auth.uid == userId
+            && !isBootstrapped()
+            && incoming().role == 'admin'
+            && incoming().active == true
+            && getAfter(bootstrapPath()).data.initialized == true
+          )
+          // Subsequent user creation strictly by active admin
+          || isActiveAdmin()
+        );
+      allow update: if isValidId(userId)
+        && isValidWorkspaceUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isActiveAdmin()
+            && (request.auth.uid != userId || (incoming().role == 'admin' && incoming().active == true))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt'])
+          )
+          || (
+            isActiveUser()
+            && request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isActiveAdmin() && isValidId(userId) && request.auth.uid != userId;
+    }
 
-      // Daily Bills (Debit / Credit)
-      match /bills/{billId} {
-        allow get: if isOwner(userId) && isValidId(billId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidId(billId)
-          && isValidBill(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidId(billId)
-          && isValidBill(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(billId);
-      }
+    // ---------- Shared Workspace Settings ----------
+    match /workspaceSettings/{docId} {
+      allow get: if isActiveUser() && docId == 'main';
+      allow list: if false;
+      allow create: if docId == 'main'
+        && isValidSettings(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isActiveAdmin()
+          || (isSignedIn() && !isBootstrapped() && getAfter(userDocPath(request.auth.uid)).data.role == 'admin')
+        );
+      allow update: if isActiveAdmin()
+        && docId == 'main'
+        && isValidSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['currency', 'dualDbEnabled', 'updatedAt']);
+      allow delete: if false;
+    }
 
-      // Daily Coins (Per Member)
-      match /coins/{coinId} {
-        allow get: if isOwner(userId) && isValidId(coinId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidId(coinId)
-          && isValidCoin(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidId(coinId)
-          && isValidCoin(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(coinId);
-      }
+    // ---------- Shared Ledger Collections (Active Workspace Members Only) ----------
+    match /wsBills/{billId} {
+      allow get: if isActiveUser() && isValidId(billId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidId(billId)
+        && isValidBill(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidId(billId)
+        && isValidBill(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'updatedAt']);
+      allow delete: if isActiveUser() && isValidId(billId);
+    }
 
-      // Daily Notes & Tasks
-      match /notes/{noteId} {
-        allow get: if isOwner(userId) && isValidId(noteId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidId(noteId)
-          && isValidNoteTask(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidId(noteId)
-          && isValidNoteTask(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['date', 'title', 'content', 'isTask', 'completed', 'priority', 'updatedAt'])
-            || incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt'])
-          );
-        allow delete: if isOwner(userId) && isValidId(noteId);
-      }
+    match /wsCoins/{coinId} {
+      allow get: if isActiveUser() && isValidId(coinId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidId(coinId)
+        && isValidCoin(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidId(coinId)
+        && isValidCoin(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'updatedAt']);
+      allow delete: if isActiveUser() && isValidId(coinId);
+    }
 
-      // Daily Cash Denominations (AED)
-      match /denominations/{dateKey} {
-        allow get: if isOwner(userId) && isValidDateStr(dateKey);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidDateStr(dateKey)
-          && isValidDenomination(incoming(), userId, dateKey)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidDateStr(dateKey)
-          && isValidDenomination(incoming(), userId, dateKey)
-          && incoming().ownerId == existing().ownerId
-          && incoming().date == existing().date
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['counts', 'totalAmount', 'note', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidDateStr(dateKey);
-      }
+    match /wsNotes/{noteId} {
+      allow get: if isActiveUser() && isValidId(noteId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidId(noteId)
+        && isValidNoteTask(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidId(noteId)
+        && isValidNoteTask(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'title', 'content', 'isTask', 'completed', 'priority', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt'])
+        );
+      allow delete: if isActiveUser() && isValidId(noteId);
+    }
 
-      // Day Open / Close Locks
-      match /dayStates/{dateKey} {
-        allow get: if isOwner(userId) && isValidDateStr(dateKey);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidDateStr(dateKey)
-          && isValidDayState(incoming(), userId, dateKey)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidDateStr(dateKey)
-          && isValidDayState(incoming(), userId, dateKey)
-          && incoming().ownerId == existing().ownerId
-          && incoming().date == existing().date
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedBy', 'updatedAt']);
-        allow delete: if false;
-      }
+    match /wsDenominations/{dateKey} {
+      allow get: if isActiveUser() && isValidDateStr(dateKey);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidDateStr(dateKey)
+        && isValidDenomination(incoming(), dateKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidDateStr(dateKey)
+        && isValidDenomination(incoming(), dateKey)
+        && incoming().ownerId == existing().ownerId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['counts', 'totalAmount', 'note', 'updatedAt']);
+      allow delete: if isActiveUser() && isValidDateStr(dateKey);
+    }
 
-      // Fly NCND Cash Received & Pending Tracking (keyed by billId)
-      match /ncndSettlements/{billId} {
-        allow get: if isOwner(userId) && isValidId(billId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidId(billId)
-          && isValidNcndSettlement(incoming(), userId, billId)
-          && exists(/databases/$(database)/documents/users/$(userId)/bills/$(billId))
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidId(billId)
-          && isValidNcndSettlement(incoming(), userId, billId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().billId == existing().billId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['billAmount', 'cashReceived', 'receivedDate', 'status', 'note', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(billId);
-      }
+    match /wsDayStates/{dateKey} {
+      allow get: if isActiveUser() && isValidDateStr(dateKey);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidDateStr(dateKey)
+        && isValidDayState(incoming(), dateKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidDateStr(dateKey)
+        && isValidDayState(incoming(), dateKey)
+        && incoming().ownerId == existing().ownerId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
 
-      // Unique Member Directory (deterministic ID prevents duplicates)
-      match /members/{memberId} {
-        allow get: if isOwner(userId) && isValidId(memberId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isOwner(userId)
-          && isValidId(memberId)
-          && isValidMember(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isOwner(userId)
-          && isValidId(memberId)
-          && isValidMember(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().nameLower == existing().nameLower
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'note', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(memberId);
-      }
+    match /wsNcndSettlements/{billId} {
+      allow get: if isActiveUser() && isValidId(billId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidId(billId)
+        && isValidNcndSettlement(incoming(), billId)
+        && incoming().ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/wsBills/$(billId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidId(billId)
+        && isValidNcndSettlement(incoming(), billId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().billId == existing().billId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['billAmount', 'cashReceived', 'receivedDate', 'status', 'note', 'updatedAt']);
+      allow delete: if isActiveUser() && isValidId(billId);
+    }
+
+    match /wsMembers/{memberId} {
+      allow get: if isActiveUser() && isValidId(memberId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidId(memberId)
+        && isValidMember(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidId(memberId)
+        && isValidMember(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().nameLower == existing().nameLower
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'note', 'updatedAt']);
+      allow delete: if isActiveUser() && isValidId(memberId);
     }
   }
 }

@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
@@ -25,6 +25,25 @@ export const db = initializeFirestore(
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const USERNAME_RE = /^[a-z0-9._-]{3,32}$/;
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export function usernameToEmail(username: string): string {
+  return `${normalizeUsername(username)}@flybook.app`;
+}
+
+// Secondary app instance so admins can create new Auth accounts without losing their own session
+export function getSecondaryAuth() {
+  const name = 'flybook-admin-helper';
+  const existing = getApps().find((a) => a.name === name);
+  const helperApp = existing ?? initializeApp(firebaseConfig, name);
+  return getAuth(helperApp);
+}
+
 
 export enum OperationType {
   CREATE = 'create',

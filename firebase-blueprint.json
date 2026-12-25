@@ -1,104 +1,57 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Private user account preferences and dual-database mirror settings.",
+    "WorkspaceBootstrap": {
+      "title": "WorkspaceBootstrap",
+      "description": "Public non-PII sentinel indicating first-run admin setup is complete.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the account owner."
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100,
-          "description": "User display name shown in reports and header."
-        },
-        "email": {
-          "type": "string",
-          "maxLength": 150,
-          "description": "Owner email address (PII restricted to owner only)."
-        },
-        "currency": {
-          "type": "string",
-          "enum": ["AED", "USD", "EUR", "GBP", "SAR", "INR"],
-          "description": "Preferred ledger currency code."
-        },
-        "dualDbEnabled": {
-          "type": "boolean",
-          "description": "Enables secondary IndexedDB backup mirror on every write."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was last updated."
-        }
+        "initialized": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerId", "displayName", "email", "currency", "dualDbEnabled", "createdAt", "updatedAt"]
+      "required": ["initialized", "createdAt"]
+    },
+    "WorkspaceUser": {
+      "title": "WorkspaceUser",
+      "description": "RBAC user record managed by administrators (no passwords stored here).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9._\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Shared workspace currency and dual-database mirror preferences.",
+      "type": "object",
+      "properties": {
+        "currency": { "type": "string", "enum": ["AED", "USD", "EUR", "GBP", "SAR", "INR"] },
+        "dualDbEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["currency", "dualDbEnabled", "updatedAt"]
     },
     "Bill": {
       "title": "Bill",
       "description": "Daily debit or credit money book entry synced across all devices.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "date": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "time": {
-          "type": "string",
-          "minLength": 5,
-          "maxLength": 5,
-          "pattern": "^[0-9]{2}:[0-9]{2}$"
-        },
-        "type": {
-          "type": "string",
-          "enum": ["debit", "credit"]
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 160
-        },
-        "category": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "amount": {
-          "type": "number",
-          "description": "Positive monetary amount."
-        },
-        "reference": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "type": { "type": "string", "enum": ["debit", "credit"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "amount": { "type": "number" },
+        "reference": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "date", "time", "type", "title", "category", "amount", "reference", "note", "createdAt", "updatedAt"]
     },
@@ -107,43 +60,15 @@
       "description": "Daily coins entry recorded per member.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "date": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "memberName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "coins": {
-          "type": "number"
-        },
-        "valuePerCoin": {
-          "type": "number"
-        },
-        "totalAmount": {
-          "type": "number"
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "coins": { "type": "number" },
+        "valuePerCoin": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "date", "memberName", "coins", "valuePerCoin", "totalAmount", "note", "createdAt", "updatedAt"]
     },
@@ -152,44 +77,15 @@
       "description": "Daily note or actionable task synced across devices.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "date": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 160
-        },
-        "content": {
-          "type": "string",
-          "maxLength": 2000
-        },
-        "isTask": {
-          "type": "boolean"
-        },
-        "completed": {
-          "type": "boolean"
-        },
-        "priority": {
-          "type": "string",
-          "enum": ["low", "medium", "high"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "isTask": { "type": "boolean" },
+        "completed": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "date", "title", "content", "isTask", "completed", "priority", "createdAt", "updatedAt"]
     },
@@ -198,36 +94,13 @@
       "description": "Daily AED cash denomination counts keyed by date.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "date": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "counts": {
-          "type": "object",
-          "description": "Map of denomination keys (d1000..d025) to integer note/coin counts."
-        },
-        "totalAmount": {
-          "type": "number"
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 400
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "counts": { "type": "object" },
+        "totalAmount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "date", "counts", "totalAmount", "note", "createdAt", "updatedAt"]
     },
@@ -236,37 +109,13 @@
       "description": "Day open/close lock record for a specific calendar date.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "date": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["open", "closed"]
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "updatedBy": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "date", "status", "note", "updatedBy", "createdAt", "updatedAt"]
     },
@@ -275,44 +124,15 @@
       "description": "Cash received tracking record linked to a Fly NCND bill.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "billId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "billAmount": {
-          "type": "number"
-        },
-        "cashReceived": {
-          "type": "number"
-        },
-        "receivedDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["pending", "partial", "received"]
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billAmount": { "type": "number" },
+        "cashReceived": { "type": "number" },
+        "receivedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["pending", "partial", "received"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "billId", "billAmount", "cashReceived", "receivedDate", "status", "note", "createdAt", "updatedAt"]
     },
@@ -321,73 +141,57 @@
       "description": "Unique member directory entry auto-saved with duplicate prevention.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "nameLower": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "phone": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nameLower": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "name", "nameLower", "phone", "note", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}/profile/{docId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-isolated user settings and PII."
+    "/workspaceMeta/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceBootstrap" },
+      "description": "Single non-PII bootstrap marker doc."
     },
-    "/users/{userId}/bills/{billId}": {
+    "/workspaceUsers/{userId}": {
+      "schema": { "$ref": "#/entities/WorkspaceUser" },
+      "description": "Admin-managed user roles and active statuses."
+    },
+    "/workspaceSettings/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Shared workspace settings."
+    },
+    "/wsBills/{billId}": {
       "schema": { "$ref": "#/entities/Bill" },
-      "description": "Daily debit and credit money book entries."
+      "description": "Shared daily debit and credit bills."
     },
-    "/users/{userId}/coins/{coinId}": {
+    "/wsCoins/{coinId}": {
       "schema": { "$ref": "#/entities/CoinEntry" },
-      "description": "Daily coins entries per member."
+      "description": "Shared daily coins entries per member."
     },
-    "/users/{userId}/notes/{noteId}": {
+    "/wsNotes/{noteId}": {
       "schema": { "$ref": "#/entities/NoteTask" },
-      "description": "Daily tasks and notes."
+      "description": "Shared daily tasks and notes."
     },
-    "/users/{userId}/denominations/{dateKey}": {
+    "/wsDenominations/{dateKey}": {
       "schema": { "$ref": "#/entities/Denomination" },
-      "description": "Daily cash denomination breakdown keyed by YYYY-MM-DD."
+      "description": "Shared daily AED cash denominations keyed by YYYY-MM-DD."
     },
-    "/users/{userId}/dayStates/{dateKey}": {
+    "/wsDayStates/{dateKey}": {
       "schema": { "$ref": "#/entities/DayState" },
-      "description": "Day open/close locking records keyed by YYYY-MM-DD."
+      "description": "Shared day open/close locks keyed by YYYY-MM-DD."
     },
-    "/users/{userId}/ncndSettlements/{billId}": {
+    "/wsNcndSettlements/{billId}": {
       "schema": { "$ref": "#/entities/NcndSettlement" },
-      "description": "Cash received and pending tracking against Fly NCND bills."
+      "description": "Shared Fly NCND settlement records keyed by billId."
     },
-    "/users/{userId}/members/{memberId}": {
+    "/wsMembers/{memberId}": {
       "schema": { "$ref": "#/entities/Member" },
-      "description": "Unique deduplicated member names keyed by normalized slug."
+      "description": "Shared unique deduplicated members directory."
     }
   }
 }

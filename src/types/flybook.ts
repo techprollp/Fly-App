@@ -127,6 +127,16 @@ export interface UserProfile {
   updatedAt?: Timestamp;
 }
 
+export interface WorkspaceUser {
+  uid: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  active: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 export interface BillEntry {
   id: string;
   ownerId: string;

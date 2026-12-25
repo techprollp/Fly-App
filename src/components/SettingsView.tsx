@@ -26,6 +26,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
   uid: string;
+  isAdmin: boolean;
   profile: UserProfile | null;
   darkMode: boolean;
   onToggleDark: () => void;
@@ -41,6 +42,7 @@ interface Props {
 
 export const SettingsView: React.FC<Props> = ({
   uid,
+  isAdmin,
   profile,
   darkMode,
   onToggleDark,
@@ -85,7 +87,7 @@ export const SettingsView: React.FC<Props> = ({
     setFeedback(null);
     setError(null);
     try {
-      await updateUserSettings(uid, { displayName, currency, dualDbEnabled });
+      await updateUserSettings(uid, { displayName, currency, dualDbEnabled }, isAdmin);
       setFeedback('Settings saved and synced across your devices.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
@@ -151,8 +153,9 @@ export const SettingsView: React.FC<Props> = ({
               </label>
               <select
                 value={currency}
+                disabled={!isAdmin}
                 onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
               >
                 {CURRENCIES.map((c) => (
                   <option key={c} value={c}>
@@ -173,15 +176,16 @@ export const SettingsView: React.FC<Props> = ({
                 Dual-Database Mirroring
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mirror every write from FlyBook Server Storage to your device&apos;s secondary local backup store.
+                Mirror every write from Cloud Firestore to your device&apos;s secondary local backup store.
               </p>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={dualDbEnabled}
+              disabled={!isAdmin}
               onClick={() => setDualDbEnabled((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+              className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors disabled:opacity-50 cursor-pointer ${
                 dualDbEnabled ? 'bg-[#15803D]' : 'bg-slate-300 dark:bg-slate-700'
               }`}
             >
@@ -216,10 +220,10 @@ export const SettingsView: React.FC<Props> = ({
           <Database className="h-5 w-5 text-[#1B2A4A] dark:text-slate-300 shrink-0 mt-0.5" />
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Server Storage &amp; Secondary Mirror
+              Cloud Storage &amp; Secondary Mirror
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Reads always come from the primary server database with real-time cross-device sync. If the secondary local mirror encounters an error, primary writes continue normally.
+              Reads always come from Firebase Cloud Firestore with real-time cross-device sync and offline caching. Works on Vercel, desktop, Android, and iOS.
             </p>
           </div>
         </div>
@@ -228,7 +232,7 @@ export const SettingsView: React.FC<Props> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400">Primary Database</p>
             <p className="font-medium text-slate-900 dark:text-slate-100 mt-0.5">
-              FlyBook Server Storage (Real-Time Sync)
+              Cloud Firestore (Real-Time)
             </p>
           </div>
           <div>

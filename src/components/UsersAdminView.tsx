@@ -1,13 +1,47 @@
 import React, { useEffect, useState } from 'react';
-import { Check, KeyRound, Plus, ShieldCheck, Trash2, UserCheck, UserX, X } from 'lucide-react';
-import { api, type AuthUser } from '../lib/apiClient';
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { Check, Plus, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react';
+import type { WorkspaceUser } from '../types/flybook';
+import {
+  db,
+  getSecondaryAuth,
+  normalizeUsername,
+  USERNAME_RE,
+  usernameToEmail,
+} from '../lib/firebase';
 
 interface Props {
-  currentUser: AuthUser;
+  currentUser: WorkspaceUser;
+}
+
+function mapAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/operation-not-allowed') {
+    return 'Enable Email/Password sign-in in Firebase Console (Authentication → Sign-in method) to create accounts.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'That username already exists.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password must be at least 6 characters.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Username contains unsupported characters.';
+  }
+  return err instanceof Error ? err.message : 'Unable to update user.';
 }
 
 export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
-  const [users, setUsers] = useState<AuthUser[]>([]);
+  const [users, setUsers] = useState<WorkspaceUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -16,111 +50,126 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const [resetTarget, setResetTarget] = useState<AuthUser | null>(null);
-  const [newPassword, setNewPassword] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const loadUsers = async () => {
-    setLoading(true);
-    try {
-      const res = await api.get<{ users: AuthUser[] }>('/api/admin/users');
-      setUsers(res.users);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load users.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void loadUsers();
+    const unsub = onSnapshot(
+      collection(db, 'workspaceUsers'),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as WorkspaceUser);
+        list.sort((a, b) => a.username.localeCompare(b.username));
+        setUsers(list);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Unable to load users.');
+        setLoading(false);
+      }
+    );
+    return unsub;
   }, []);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setFeedback(null);
+
+    const cleanUsername = normalizeUsername(username);
+    const cleanDisplay = displayName.trim();
+    if (!USERNAME_RE.test(cleanUsername)) {
+      setError('Username must be 3–32 characters (letters, numbers, dot, underscore, hyphen).');
+      return;
+    }
+    if (!cleanDisplay) {
+      setError('Display name is required.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (users.some((u) => u.username === cleanUsername)) {
+      setError(`Username "${cleanUsername}" already exists.`);
+      return;
+    }
+
     setSaving(true);
     try {
-      const res = await api.post<{ user: AuthUser }>('/api/admin/users', {
-        username: username.trim().toLowerCase(),
-        displayName: displayName.trim(),
-        password,
-        role,
-      });
-      setUsers((prev) => [...prev, res.user]);
+      const helperAuth = getSecondaryAuth();
+      const cred = await createUserWithEmailAndPassword(
+        helperAuth,
+        usernameToEmail(cleanUsername),
+        password
+      );
+      const newUid = cred.user.uid;
+      try {
+        await setDoc(doc(db, 'workspaceUsers', newUid), {
+          uid: newUid,
+          username: cleanUsername,
+          displayName: cleanDisplay.slice(0, 100),
+          role,
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } finally {
+        await signOut(helperAuth).catch(() => {});
+      }
+
       setUsername('');
       setDisplayName('');
       setPassword('');
       setRole('user');
-      setFeedback(`Created user "${res.user.username}".`);
+      setFeedback(`Created user "${cleanUsername}".`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create user.');
+      setError(mapAuthError(err));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleToggleActive = async (u: AuthUser) => {
+  const handleToggleActive = async (u: WorkspaceUser) => {
     setError(null);
     setFeedback(null);
     try {
-      const res = await api.patch<{ user: AuthUser }>(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+      await updateDoc(doc(db, 'workspaceUsers', u.uid), {
         active: !u.active,
+        updatedAt: serverTimestamp(),
       });
-      setUsers((prev) => prev.map((x) => (x.id === u.id ? res.user : x)));
-      setFeedback(`${res.user.username} is now ${res.user.active ? 'active' : 'disabled'}.`);
+      setFeedback(`${u.username} is now ${!u.active ? 'active' : 'disabled'}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update user status.');
+      setError(mapAuthError(err));
     }
   };
 
-  const handleToggleRole = async (u: AuthUser) => {
+  const handleToggleRole = async (u: WorkspaceUser) => {
     setError(null);
     setFeedback(null);
+    if (u.uid === currentUser.uid) {
+      setError('You cannot change your own admin role.');
+      return;
+    }
     const nextRole = u.role === 'admin' ? 'user' : 'admin';
     try {
-      const res = await api.patch<{ user: AuthUser }>(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+      await updateDoc(doc(db, 'workspaceUsers', u.uid), {
         role: nextRole,
+        updatedAt: serverTimestamp(),
       });
-      setUsers((prev) => prev.map((x) => (x.id === u.id ? res.user : x)));
-      setFeedback(`${res.user.username} role changed to ${nextRole}.`);
+      setFeedback(`${u.username} role changed to ${nextRole}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update role.');
+      setError(mapAuthError(err));
     }
   };
 
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetTarget) return;
-    setError(null);
-    setFeedback(null);
-    setSaving(true);
-    try {
-      await api.patch(`/api/admin/users/${encodeURIComponent(resetTarget.id)}`, {
-        password: newPassword,
-      });
-      setFeedback(`Password updated for "${resetTarget.username}".`);
-      setResetTarget(null);
-      setNewPassword('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reset password.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteUser = async (id: string) => {
+  const handleDeleteUser = async (uid: string) => {
     setError(null);
     setFeedback(null);
     try {
-      await api.delete(`/api/admin/users/${encodeURIComponent(id)}`);
-      setUsers((prev) => prev.filter((x) => x.id !== id));
+      await deleteDoc(doc(db, 'workspaceUsers', uid));
       setConfirmDeleteId(null);
-      setFeedback('User deleted.');
+      setFeedback('User workspace access removed.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete user.');
+      setError(mapAuthError(err));
     }
   };
 
@@ -216,14 +265,13 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
             Managed Accounts ({users.length})
           </h2>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Disabled or removed users lose access immediately across all devices.
+          </p>
         </div>
 
         {loading ? (
           <p className="px-5 py-8 text-sm text-slate-500 dark:text-slate-400">Loading users...</p>
-        ) : users.length === 0 ? (
-          <p className="px-5 py-8 text-sm text-slate-500 dark:text-slate-400">
-            No database user accounts created yet. You are signed in via the configured admin secret.
-          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -238,9 +286,9 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {users.map((u) => {
-                  const isSelf = u.id === currentUser.id;
+                  const isSelf = u.uid === currentUser.uid;
                   return (
-                    <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <tr key={u.uid} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-4 font-mono text-xs text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {u.username}
                         {isSelf && <span className="ml-1.5 text-slate-400 font-sans">(you)</span>}
@@ -251,9 +299,10 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
                       <td className="py-3 px-4 whitespace-nowrap">
                         <button
                           type="button"
+                          disabled={isSelf}
                           onClick={() => handleToggleRole(u)}
-                          className="text-xs font-medium text-[#1B2A4A] dark:text-sky-400 hover:underline capitalize"
-                          title="Switch role"
+                          className="text-xs font-medium text-[#1B2A4A] dark:text-sky-400 hover:underline capitalize disabled:opacity-50 disabled:no-underline"
+                          title={isSelf ? 'Current admin account' : 'Switch role'}
                         >
                           {u.role}
                         </button>
@@ -266,14 +315,14 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
                         )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {confirmDeleteId === u.id ? (
+                        {confirmDeleteId === u.uid ? (
                           <span className="inline-flex items-center gap-2 text-xs">
                             <button
                               type="button"
-                              onClick={() => handleDeleteUser(u.id)}
+                              onClick={() => handleDeleteUser(u.uid)}
                               className="font-medium text-[#B91C1C] dark:text-red-400"
                             >
-                              Delete
+                              Remove Access
                             </button>
                             <button
                               type="button"
@@ -287,18 +336,6 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
                           <span className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => {
-                                setResetTarget(u);
-                                setNewPassword('');
-                              }}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white"
-                              title="Reset password"
-                              aria-label="Reset password"
-                            >
-                              <KeyRound className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
                               disabled={isSelf}
                               onClick={() => handleToggleActive(u)}
                               className="p-2 rounded-md text-slate-500 hover:text-amber-700 disabled:opacity-30"
@@ -310,10 +347,10 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
                             <button
                               type="button"
                               disabled={isSelf}
-                              onClick={() => setConfirmDeleteId(u.id)}
+                              onClick={() => setConfirmDeleteId(u.uid)}
                               className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 disabled:opacity-30"
-                              title="Delete user"
-                              aria-label="Delete user"
+                              title="Remove access"
+                              aria-label="Remove access"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
@@ -328,70 +365,6 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
           </div>
         )}
       </section>
-
-      {/* Password Reset Modal */}
-      {resetTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setResetTarget(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleResetPassword}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4 shadow-xl"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Reset Password
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Account: {resetTarget.username}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetTarget(null)}
-                className="p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                New Password
-              </label>
-              <input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                minLength={6}
-                required
-                placeholder="Minimum 6 characters"
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setResetTarget(null)}
-                className="min-h-[38px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium disabled:opacity-50"
-              >
-                Save Password
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };

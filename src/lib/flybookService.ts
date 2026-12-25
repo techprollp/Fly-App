@@ -1,26 +1,61 @@
 import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
   FIELD_LIMITS,
   calcDenomTotal,
+  memberIdFromName,
   type BillType,
   type CurrencyCode,
   type DayStatus,
   type DenomCounts,
   type TaskPriority,
 } from '../types/flybook';
-import { api } from './apiClient';
+import { db, handleFirestoreError, OperationType } from './firebase';
 import { mirrorDelete, mirrorPut } from './secondaryMirror';
-import { clampNonNegInt, clampNonNegNumber, clampPositiveAmount, clampStr, isValidDateKey, isValidTimeHM } from './validation';
+import {
+  clampNonNegInt,
+  clampNonNegNumber,
+  clampPositiveAmount,
+  clampStr,
+  isValidDateKey,
+  isValidTimeHM,
+} from './validation';
 
 // ---------- Settings ----------
 export async function updateUserSettings(
-  _uid: string,
-  updates: { displayName: string; currency: CurrencyCode; dualDbEnabled: boolean }
+  uid: string,
+  updates: { displayName: string; currency: CurrencyCode; dualDbEnabled: boolean },
+  isAdmin: boolean
 ): Promise<void> {
-  await api.patch('/api/settings', {
-    displayName: clampStr(updates.displayName, FIELD_LIMITS.DISPLAY_NAME_MAX) || 'User',
-    currency: updates.currency,
-    dualDbEnabled: Boolean(updates.dualDbEnabled),
-  });
+  const cleanName = clampStr(updates.displayName, FIELD_LIMITS.DISPLAY_NAME_MAX) || 'User';
+  try {
+    await updateDoc(doc(db, 'workspaceUsers', uid), {
+      displayName: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+    if (isAdmin) {
+      await setDoc(
+        doc(db, 'workspaceSettings', 'main'),
+        {
+          currency: updates.currency,
+          dualDbEnabled: Boolean(updates.dualDbEnabled),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `workspaceUsers/${uid}`);
+  }
 }
 
 // ---------- Daily Bills ----------
@@ -35,7 +70,7 @@ export interface BillInput {
   note: string;
 }
 
-export async function createBill(_uid: string, input: BillInput, dualDb: boolean): Promise<string> {
+export async function createBill(uid: string, input: BillInput, dualDb: boolean): Promise<string> {
   const amount = clampPositiveAmount(input.amount);
   const title = clampStr(input.title, FIELD_LIMITS.TITLE_MAX);
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
@@ -44,6 +79,7 @@ export async function createBill(_uid: string, input: BillInput, dualDb: boolean
   if (amount <= 0) throw new Error('Amount must be greater than zero.');
 
   const payload = {
+    ownerId: uid,
     date: input.date,
     time: input.time,
     type: input.type,
@@ -54,9 +90,17 @@ export async function createBill(_uid: string, input: BillInput, dualDb: boolean
     note: clampStr(input.note, FIELD_LIMITS.BILL_NOTE_MAX),
   };
 
-  const created = await api.post<{ id: string } & Record<string, unknown>>('/api/bills', payload);
-  void mirrorPut(dualDb, 'bills', created.id, created, 'create');
-  return created.id;
+  try {
+    const ref = await addDoc(collection(db, 'wsBills'), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'bills', ref.id, { id: ref.id, ...payload }, 'create');
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'wsBills');
+  }
 }
 
 export async function updateBill(_uid: string, id: string, input: BillInput, dualDb: boolean): Promise<void> {
@@ -78,13 +122,24 @@ export async function updateBill(_uid: string, id: string, input: BillInput, dua
     note: clampStr(input.note, FIELD_LIMITS.BILL_NOTE_MAX),
   };
 
-  const updated = await api.put<Record<string, unknown>>(`/api/bills/${encodeURIComponent(id)}`, payload);
-  void mirrorPut(dualDb, 'bills', id, updated, 'update');
+  try {
+    await updateDoc(doc(db, 'wsBills', id), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'bills', id, { id, ...payload }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsBills/${id}`);
+  }
 }
 
 export async function deleteBill(_uid: string, id: string, dualDb: boolean): Promise<void> {
-  await api.delete(`/api/bills/${encodeURIComponent(id)}`);
-  void mirrorDelete(dualDb, 'bills', id);
+  try {
+    await deleteDoc(doc(db, 'wsBills', id));
+    void mirrorDelete(dualDb, 'bills', id);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `wsBills/${id}`);
+  }
 }
 
 // ---------- Unique Members (Duplicate-Proof Auto-Save) ----------
@@ -95,28 +150,37 @@ export interface MemberSaveResult {
 }
 
 export async function createMemberUnique(
-  _uid: string,
+  uid: string,
   input: { name: string; phone?: string; note?: string },
   dualDb: boolean
 ): Promise<MemberSaveResult> {
   const cleanName = clampStr(input.name, FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
   if (!cleanName) throw new Error('Member name is required.');
+  const id = memberIdFromName(cleanName);
+  const ref = doc(db, 'wsMembers', id);
 
-  const res = await api.post<{
-    id: string;
-    created: boolean;
-    duplicate: boolean;
-    member?: Record<string, unknown>;
-  }>('/api/members', {
-    name: cleanName,
-    phone: clampStr(input.phone ?? '', FIELD_LIMITS.MEMBER_PHONE_MAX),
-    note: clampStr(input.note ?? '', FIELD_LIMITS.COIN_NOTE_MAX),
-  });
-
-  if (res.created && res.member) {
-    void mirrorPut(dualDb, 'members', res.id, res.member, 'create');
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return { id, created: false, duplicate: true };
+    }
+    const payload = {
+      ownerId: uid,
+      name: cleanName,
+      nameLower: cleanName.toLowerCase(),
+      phone: clampStr(input.phone ?? '', FIELD_LIMITS.MEMBER_PHONE_MAX),
+      note: clampStr(input.note ?? '', FIELD_LIMITS.COIN_NOTE_MAX),
+    };
+    await setDoc(ref, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'members', id, { id, ...payload }, 'create');
+    return { id, created: true, duplicate: false };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `wsMembers/${id}`);
   }
-  return { id: res.id, created: res.created, duplicate: res.duplicate };
 }
 
 export async function updateMemberDetails(
@@ -127,26 +191,34 @@ export async function updateMemberDetails(
 ): Promise<void> {
   const cleanName = clampStr(input.name, FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
   if (!cleanName) throw new Error('Member name is required.');
-
-  const updated = await api.put<Record<string, unknown>>(
-    `/api/members/${encodeURIComponent(memberId)}`,
-    {
-      name: cleanName,
-      phone: clampStr(input.phone, FIELD_LIMITS.MEMBER_PHONE_MAX),
-      note: clampStr(input.note, FIELD_LIMITS.COIN_NOTE_MAX),
-    }
-  );
-  void mirrorPut(dualDb, 'members', memberId, updated, 'update');
+  const payload = {
+    name: cleanName,
+    phone: clampStr(input.phone, FIELD_LIMITS.MEMBER_PHONE_MAX),
+    note: clampStr(input.note, FIELD_LIMITS.COIN_NOTE_MAX),
+  };
+  try {
+    await updateDoc(doc(db, 'wsMembers', memberId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'members', memberId, { id: memberId, ...payload }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsMembers/${memberId}`);
+  }
 }
 
 export async function deleteMember(_uid: string, memberId: string, dualDb: boolean): Promise<void> {
-  await api.delete(`/api/members/${encodeURIComponent(memberId)}`);
-  void mirrorDelete(dualDb, 'members', memberId);
+  try {
+    await deleteDoc(doc(db, 'wsMembers', memberId));
+    void mirrorDelete(dualDb, 'members', memberId);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `wsMembers/${memberId}`);
+  }
 }
 
 // ---------- Fly NCND Settlements ----------
 export async function saveNcndSettlement(
-  _uid: string,
+  uid: string,
   input: {
     billId: string;
     billAmount: number;
@@ -157,19 +229,46 @@ export async function saveNcndSettlement(
   dualDb: boolean
 ): Promise<void> {
   if (!isValidDateKey(input.receivedDate)) throw new Error('Invalid payment date.');
-  const updated = await api.put<Record<string, unknown>>(
-    `/api/ncnd-settlements/${encodeURIComponent(input.billId)}`,
-    {
-      billAmount: clampNonNegNumber(input.billAmount),
-      cashReceived: clampNonNegNumber(input.cashReceived),
-      receivedDate: input.receivedDate,
-      note: clampStr(input.note, FIELD_LIMITS.NCND_NOTE_MAX),
+  const billAmount = clampNonNegNumber(input.billAmount);
+  const cashReceived = clampNonNegNumber(input.cashReceived);
+  const status = cashReceived <= 0 ? 'pending' : cashReceived >= billAmount ? 'received' : 'partial';
+  const ref = doc(db, 'wsNcndSettlements', input.billId);
+  const baseFields = {
+    billAmount,
+    cashReceived,
+    receivedDate: input.receivedDate,
+    status,
+    note: clampStr(input.note, FIELD_LIMITS.NCND_NOTE_MAX),
+  };
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        ...baseFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        billId: input.billId,
+        ...baseFields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
-  );
-  void mirrorPut(dualDb, 'ncndSettlements', input.billId, updated, 'update');
+    void mirrorPut(
+      dualDb,
+      'ncndSettlements',
+      input.billId,
+      { id: input.billId, ownerId: uid, billId: input.billId, ...baseFields },
+      'update'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `wsNcndSettlements/${input.billId}`);
+  }
 }
 
-// ---------- Daily Coins ----------
+// ---------- Daily Coins (Auto-saves unique member atomically) ----------
 export interface CoinInput {
   date: string;
   memberName: string;
@@ -178,40 +277,107 @@ export interface CoinInput {
   note: string;
 }
 
-export async function createCoin(_uid: string, input: CoinInput, dualDb: boolean): Promise<string> {
+export async function createCoin(uid: string, input: CoinInput, dualDb: boolean): Promise<string> {
   const memberName = clampStr(input.memberName, FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!memberName) throw new Error('Member name is required.');
 
-  const created = await api.post<{ id: string } & Record<string, unknown>>('/api/coins', {
+  const coins = clampNonNegNumber(input.coins, FIELD_LIMITS.COINS_MAX);
+  const valuePerCoin = clampNonNegNumber(input.valuePerCoin, FIELD_LIMITS.VALUE_PER_COIN_MAX);
+  const totalAmount = Math.round(coins * valuePerCoin * 100) / 100;
+  const memberId = memberIdFromName(memberName);
+  const coinRef = doc(collection(db, 'wsCoins'));
+  const memberRef = doc(db, 'wsMembers', memberId);
+
+  const payload = {
+    ownerId: uid,
     date: input.date,
     memberName,
-    coins: clampNonNegNumber(input.coins, FIELD_LIMITS.COINS_MAX),
-    valuePerCoin: clampNonNegNumber(input.valuePerCoin, FIELD_LIMITS.VALUE_PER_COIN_MAX),
+    coins,
+    valuePerCoin,
+    totalAmount,
     note: clampStr(input.note, FIELD_LIMITS.COIN_NOTE_MAX),
-  });
-  void mirrorPut(dualDb, 'coins', created.id, created, 'create');
-  return created.id;
+  };
+
+  try {
+    const memberSnap = await getDoc(memberRef);
+    const batch = writeBatch(db);
+    batch.set(coinRef, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (!memberSnap.exists()) {
+      batch.set(memberRef, {
+        ownerId: uid,
+        name: memberName,
+        nameLower: memberName.toLowerCase(),
+        phone: '',
+        note: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    void mirrorPut(dualDb, 'coins', coinRef.id, { id: coinRef.id, ...payload }, 'create');
+    return coinRef.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'wsCoins');
+  }
 }
 
-export async function updateCoin(_uid: string, id: string, input: CoinInput, dualDb: boolean): Promise<void> {
+export async function updateCoin(uid: string, id: string, input: CoinInput, dualDb: boolean): Promise<void> {
   const memberName = clampStr(input.memberName, FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!memberName) throw new Error('Member name is required.');
 
-  const updated = await api.put<Record<string, unknown>>(`/api/coins/${encodeURIComponent(id)}`, {
+  const coins = clampNonNegNumber(input.coins, FIELD_LIMITS.COINS_MAX);
+  const valuePerCoin = clampNonNegNumber(input.valuePerCoin, FIELD_LIMITS.VALUE_PER_COIN_MAX);
+  const totalAmount = Math.round(coins * valuePerCoin * 100) / 100;
+  const memberId = memberIdFromName(memberName);
+  const memberRef = doc(db, 'wsMembers', memberId);
+
+  const payload = {
     date: input.date,
     memberName,
-    coins: clampNonNegNumber(input.coins, FIELD_LIMITS.COINS_MAX),
-    valuePerCoin: clampNonNegNumber(input.valuePerCoin, FIELD_LIMITS.VALUE_PER_COIN_MAX),
+    coins,
+    valuePerCoin,
+    totalAmount,
     note: clampStr(input.note, FIELD_LIMITS.COIN_NOTE_MAX),
-  });
-  void mirrorPut(dualDb, 'coins', id, updated, 'update');
+  };
+
+  try {
+    const memberSnap = await getDoc(memberRef);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'wsCoins', id), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    if (!memberSnap.exists()) {
+      batch.set(memberRef, {
+        ownerId: uid,
+        name: memberName,
+        nameLower: memberName.toLowerCase(),
+        phone: '',
+        note: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    void mirrorPut(dualDb, 'coins', id, { id, ...payload }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsCoins/${id}`);
+  }
 }
 
 export async function deleteCoin(_uid: string, id: string, dualDb: boolean): Promise<void> {
-  await api.delete(`/api/coins/${encodeURIComponent(id)}`);
-  void mirrorDelete(dualDb, 'coins', id);
+  try {
+    await deleteDoc(doc(db, 'wsCoins', id));
+    void mirrorDelete(dualDb, 'coins', id);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `wsCoins/${id}`);
+  }
 }
 
 // ---------- Daily Notes & Tasks ----------
@@ -224,21 +390,32 @@ export interface NoteTaskInput {
   priority: TaskPriority;
 }
 
-export async function createNoteTask(_uid: string, input: NoteTaskInput, dualDb: boolean): Promise<string> {
+export async function createNoteTask(uid: string, input: NoteTaskInput, dualDb: boolean): Promise<string> {
   const title = clampStr(input.title, FIELD_LIMITS.TITLE_MAX);
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!title) throw new Error('Title is required.');
 
-  const created = await api.post<{ id: string } & Record<string, unknown>>('/api/notes', {
+  const payload = {
+    ownerId: uid,
     date: input.date,
     title,
     content: clampStr(input.content, FIELD_LIMITS.CONTENT_MAX),
     isTask: Boolean(input.isTask),
     completed: Boolean(input.completed),
     priority: input.priority,
-  });
-  void mirrorPut(dualDb, 'notes', created.id, created, 'create');
-  return created.id;
+  };
+
+  try {
+    const ref = await addDoc(collection(db, 'wsNotes'), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'notes', ref.id, { id: ref.id, ...payload }, 'create');
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'wsNotes');
+  }
 }
 
 export async function updateNoteTask(_uid: string, id: string, input: NoteTaskInput, dualDb: boolean): Promise<void> {
@@ -246,33 +423,50 @@ export async function updateNoteTask(_uid: string, id: string, input: NoteTaskIn
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!title) throw new Error('Title is required.');
 
-  const updated = await api.put<Record<string, unknown>>(`/api/notes/${encodeURIComponent(id)}`, {
+  const payload = {
     date: input.date,
     title,
     content: clampStr(input.content, FIELD_LIMITS.CONTENT_MAX),
     isTask: Boolean(input.isTask),
     completed: Boolean(input.completed),
     priority: input.priority,
-  });
-  void mirrorPut(dualDb, 'notes', id, updated, 'update');
+  };
+
+  try {
+    await updateDoc(doc(db, 'wsNotes', id), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'notes', id, { id, ...payload }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsNotes/${id}`);
+  }
 }
 
 export async function toggleTaskCompleted(_uid: string, id: string, completed: boolean, dualDb: boolean): Promise<void> {
-  const updated = await api.patch<Record<string, unknown>>(
-    `/api/notes/${encodeURIComponent(id)}/toggle`,
-    { completed }
-  );
-  void mirrorPut(dualDb, 'notes', id, updated, 'update');
+  try {
+    await updateDoc(doc(db, 'wsNotes', id), {
+      completed: Boolean(completed),
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'notes', id, { id, completed: Boolean(completed) }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsNotes/${id}`);
+  }
 }
 
 export async function deleteNoteTask(_uid: string, id: string, dualDb: boolean): Promise<void> {
-  await api.delete(`/api/notes/${encodeURIComponent(id)}`);
-  void mirrorDelete(dualDb, 'notes', id);
+  try {
+    await deleteDoc(doc(db, 'wsNotes', id));
+    void mirrorDelete(dualDb, 'notes', id);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `wsNotes/${id}`);
+  }
 }
 
 // ---------- Cash Denomination (AED) ----------
 export async function saveDenomination(
-  _uid: string,
+  uid: string,
   dateKey: string,
   rawCounts: DenomCounts,
   note: string,
@@ -292,20 +486,45 @@ export async function saveDenomination(
     d050: clampNonNegInt(rawCounts.d050),
     d025: clampNonNegInt(rawCounts.d025),
   };
-  const updated = await api.put<Record<string, unknown>>(
-    `/api/denominations/${encodeURIComponent(dateKey)}`,
-    {
-      counts,
-      totalAmount: calcDenomTotal(counts),
-      note: clampStr(note, FIELD_LIMITS.DENOM_NOTE_MAX),
+  const totalAmount = calcDenomTotal(counts);
+  const cleanNote = clampStr(note, FIELD_LIMITS.DENOM_NOTE_MAX);
+  const ref = doc(db, 'wsDenominations', dateKey);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        counts,
+        totalAmount,
+        note: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        date: dateKey,
+        counts,
+        totalAmount,
+        note: cleanNote,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
-  );
-  void mirrorPut(dualDb, 'denominations', dateKey, updated, 'update');
+    void mirrorPut(
+      dualDb,
+      'denominations',
+      dateKey,
+      { id: dateKey, ownerId: uid, date: dateKey, counts, totalAmount, note: cleanNote },
+      'update'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `wsDenominations/${dateKey}`);
+  }
 }
 
 // ---------- Day Open / Close ----------
 export async function setDayState(
-  _uid: string,
+  uid: string,
   dateKey: string,
   status: DayStatus,
   note: string,
@@ -313,13 +532,38 @@ export async function setDayState(
   dualDb: boolean
 ): Promise<void> {
   if (!isValidDateKey(dateKey)) throw new Error('Invalid date format.');
-  const updated = await api.put<Record<string, unknown>>(
-    `/api/day-states/${encodeURIComponent(dateKey)}`,
-    {
-      status,
-      note: clampStr(note, FIELD_LIMITS.DAY_NOTE_MAX),
-      updatedBy: clampStr(updatedBy, FIELD_LIMITS.DISPLAY_NAME_MAX),
+  const cleanNote = clampStr(note, FIELD_LIMITS.DAY_NOTE_MAX);
+  const cleanBy = clampStr(updatedBy, FIELD_LIMITS.DISPLAY_NAME_MAX);
+  const ref = doc(db, 'wsDayStates', dateKey);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        status,
+        note: cleanNote,
+        updatedBy: cleanBy,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        date: dateKey,
+        status,
+        note: cleanNote,
+        updatedBy: cleanBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
-  );
-  void mirrorPut(dualDb, 'dayStates', dateKey, updated, 'update');
+    void mirrorPut(
+      dualDb,
+      'dayStates',
+      dateKey,
+      { id: dateKey, ownerId: uid, date: dateKey, status, note: cleanNote, updatedBy: cleanBy },
+      'update'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `wsDayStates/${dateKey}`);
+  }
 }
