@@ -272,7 +272,7 @@ export const ReportsView: React.FC<Props> = ({
               Export Reports (PDF, Excel &amp; Markdown)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Header: Daily Report · Navy table headers · Red debit &amp; green credit formatting
+              Simple print-ready PDF layout · Excel &amp; Markdown exports
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

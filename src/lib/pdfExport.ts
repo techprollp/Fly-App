@@ -11,110 +11,241 @@ import {
 } from '../types/flybook';
 import { formatDateHuman, formatNumber } from './dateUtils';
 
-const NAVY: [number, number, number] = [27, 42, 74];
-const NAVY_LIGHT: [number, number, number] = [241, 245, 249];
-const RED: [number, number, number] = [185, 28, 28];
-const GREEN: [number, number, number] = [21, 128, 61];
-const SLATE_TEXT: [number, number, number] = [71, 85, 105];
-const BORDER_COLOR: [number, number, number] = [203, 213, 225];
+// Restrained print-friendly palette matching the attached simple PDF sample
+const TEXT_DARK: [number, number, number] = [24, 24, 24];
+const TEXT_MUTED: [number, number, number] = [95, 95, 95];
+const HEAD_BG: [number, number, number] = [240, 240, 240];
+const BORDER_DARK: [number, number, number] = [90, 90, 90];
+const BORDER_LIGHT: [number, number, number] = [195, 195, 195];
+const DEBIT_RED: [number, number, number] = [192, 32, 32];
+const CREDIT_GREEN: [number, number, number] = [21, 128, 61];
+const HIGHLIGHT_YELLOW: [number, number, number] = [255, 228, 107];
+const WHITE: [number, number, number] = [255, 255, 255];
 
-interface ReportMeta {
-  subtitle: string;
-  periodLabel: string;
-  accountName: string;
-  currency: CurrencyCode;
+const MARGIN_X = 12;
+const TOP_FIRST_PAGE = 12;
+const TOP_CONT_PAGE = 16;
+const BOTTOM_MARGIN = 16;
+
+type AutoTableDoc = jsPDF & { lastAutoTable?: { finalY: number } };
+
+function getLastTableY(doc: jsPDF, fallback: number): number {
+  return (doc as AutoTableDoc).lastAutoTable?.finalY ?? fallback;
 }
 
-function drawHeader(doc: jsPDF, meta: ReportMeta): number {
-  const pageWidth = doc.internal.pageSize.getWidth();
-
-  // Top navy header band
-  doc.setFillColor(...NAVY);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.text('Daily Report', 14, 13);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10.5);
-  doc.setTextColor(226, 232, 240);
-  doc.text(`${meta.subtitle}  ·  FlyBook`, 14, 21);
-
-  doc.setFontSize(9);
-  doc.text(`Currency: ${meta.currency}`, pageWidth - 14, 13, { align: 'right' });
-  doc.text(`Account: ${meta.accountName}`, pageWidth - 14, 21, { align: 'right' });
-
-  // Period box
-  const boxY = 34;
-  doc.setFillColor(...NAVY_LIGHT);
-  doc.setDrawColor(...BORDER_COLOR);
-  doc.roundedRect(14, boxY, pageWidth - 28, 15, 2, 2, 'FD');
-
-  doc.setTextColor(...NAVY);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('REPORT PERIOD', 18, boxY + 5.5);
-  doc.text('GENERATED', pageWidth - 18, boxY + 5.5, { align: 'right' });
-
-  doc.setTextColor(17, 24, 39);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.text(meta.periodLabel, 18, boxY + 11.2);
-  doc.text(new Date().toLocaleString(), pageWidth - 18, boxY + 11.2, { align: 'right' });
-
-  return boxY + 21;
+function formatDateDMY(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');
+  if (!m) return isoDate || '-';
+  return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
-function drawSummaryRow(
-  doc: jsPDF,
-  startY: number,
-  cards: Array<{ label: string; value: string; color?: [number, number, number] }>
-): number {
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const totalW = pageWidth - 28;
-  const gap = 4;
-  const cardW = (totalW - gap * (cards.length - 1)) / cards.length;
-
-  cards.forEach((c, idx) => {
-    const x = 14 + idx * (cardW + gap);
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(...BORDER_COLOR);
-    doc.roundedRect(x, startY, cardW, 16, 1.5, 1.5, 'FD');
-
-    doc.setTextColor(...SLATE_TEXT);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.text(c.label.toUpperCase(), x + 4, startY + 5.5);
-
-    doc.setTextColor(...(c.color ?? NAVY));
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.text(c.value, x + 4, startY + 12);
-  });
-
-  return startY + 22;
-}
-
-function addFooters(doc: jsPDF): void {
-  const pageCount = doc.getNumberOfPages();
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    doc.setDrawColor(...BORDER_COLOR);
-    doc.line(14, pageHeight - 12, pageWidth - 14, pageHeight - 12);
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_TEXT);
-    doc.setFont('helvetica', 'normal');
-    doc.text('FlyBook Daily Report', 14, pageHeight - 7);
-    doc.text(`Page ${i} of ${pageCount}`, pageWidth - 14, pageHeight - 7, { align: 'right' });
-  }
+function formatGeneratedTimestamp(): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
 function safeFilename(prefix: string, periodSlug: string): string {
   return `FlyBook_${prefix}_${periodSlug.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+}
+
+function ensureSpace(doc: jsPDF, currentY: number, neededHeight: number): number {
+  const pageHeight = doc.internal.pageSize.getHeight();
+  if (currentY + neededHeight > pageHeight - BOTTOM_MARGIN) {
+    doc.addPage();
+    return TOP_CONT_PAGE;
+  }
+  return currentY;
+}
+
+function drawSimpleHeader(doc: jsPDF, periodLine: string, balanceLine: string): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  let y = TOP_FIRST_PAGE;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...TEXT_DARK);
+  doc.text(periodLine, MARGIN_X, y + 3);
+
+  y += 7.5;
+  doc.setFontSize(8.2);
+  doc.setTextColor(...TEXT_MUTED);
+  doc.text(balanceLine, MARGIN_X, y + 1);
+
+  y += 4.5;
+  doc.setDrawColor(...BORDER_DARK);
+  doc.setLineWidth(0.35);
+  doc.line(MARGIN_X, y, pageWidth - MARGIN_X, y);
+
+  return y + 7;
+}
+
+interface TotalCell {
+  label: string;
+  value: string;
+  highlight?: boolean;
+}
+
+function drawKeyTotals(doc: jsPDF, startY: number, cells: TotalCell[]): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const totalW = pageWidth - MARGIN_X * 2;
+  const cellW = totalW / Math.max(cells.length, 1);
+  const rowH = 7.2;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...TEXT_DARK);
+  doc.text('Key Totals', MARGIN_X, startY + 2);
+
+  const boxY = startY + 4.5;
+  doc.setLineWidth(0.2);
+  doc.setDrawColor(...BORDER_DARK);
+
+  cells.forEach((cell, idx) => {
+    const x = MARGIN_X + idx * cellW;
+    if (cell.highlight) {
+      doc.setFillColor(...HIGHLIGHT_YELLOW);
+      doc.rect(x, boxY, cellW, rowH, 'FD');
+    } else {
+      doc.setFillColor(...WHITE);
+      doc.rect(x, boxY, cellW, rowH, 'FD');
+    }
+
+    if (cell.label || cell.value) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...TEXT_DARK);
+      const text = cell.label ? `${cell.label}  ${cell.value}` : cell.value;
+      doc.text(text, x + 2.5, boxY + 4.8);
+    }
+  });
+
+  return boxY + rowH + 6.5;
+}
+
+function drawGrandTotalBar(
+  doc: jsPDF,
+  startY: number,
+  label: string,
+  valueText: string,
+  valueAlignX?: number
+): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const totalW = pageWidth - MARGIN_X * 2;
+  const rowH = 7.2;
+  const y = ensureSpace(doc, startY, rowH + 4);
+
+  doc.setFillColor(...HIGHLIGHT_YELLOW);
+  doc.setDrawColor(...BORDER_LIGHT);
+  doc.setLineWidth(0.25);
+  doc.rect(MARGIN_X, y, totalW, rowH, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...TEXT_DARK);
+  doc.text(label, MARGIN_X + 2.5, y + 4.8);
+  doc.text(valueText, valueAlignX ?? pageWidth - MARGIN_X - 2.5, y + 4.8, {
+    align: 'right',
+  });
+
+  return y + rowH + 5;
+}
+
+function drawSectionHeading(
+  doc: jsPDF,
+  y: number,
+  leftTitle: string,
+  rightMeta?: string
+): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...TEXT_DARK);
+  doc.text(leftTitle, MARGIN_X, y);
+
+  if (rightMeta) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...TEXT_DARK);
+    doc.text(rightMeta, pageWidth - MARGIN_X, y, { align: 'right' });
+  }
+  return y + 2.2;
+}
+
+function drawSubtotalRow(
+  doc: jsPDF,
+  y: number,
+  label: string,
+  amountText: string,
+  amountRightX: number,
+  extraRight?: { text: string; x: number }
+): number {
+  const rowY = ensureSpace(doc, y, 7);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(...TEXT_DARK);
+  doc.text(label, MARGIN_X + 2.5, rowY + 4.2);
+  doc.text(amountText, amountRightX, rowY + 4.2, { align: 'right' });
+  if (extraRight) {
+    doc.text(extraRight.text, extraRight.x, rowY + 4.2, { align: 'right' });
+  }
+  return rowY + 8.2;
+}
+
+function addSimpleFooters(doc: jsPDF): void {
+  const pageCount = doc.getNumberOfPages();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const generated = formatGeneratedTimestamp();
+
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    if (i > 1) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(...TEXT_MUTED);
+      doc.text('(continued)', MARGIN_X, 9.5);
+    }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...TEXT_MUTED);
+    doc.text(`Generated ${generated}  |  Page ${i} of ${pageCount}`, MARGIN_X, pageHeight - 8);
+  }
+}
+
+const baseTableOptions = {
+  theme: 'grid' as const,
+  margin: { left: MARGIN_X, right: MARGIN_X, top: TOP_CONT_PAGE, bottom: BOTTOM_MARGIN },
+  headStyles: {
+    fillColor: HEAD_BG,
+    textColor: TEXT_DARK,
+    fontStyle: 'bold' as const,
+    fontSize: 7.5,
+    lineColor: BORDER_LIGHT,
+    lineWidth: 0.2,
+    cellPadding: 1.9,
+  },
+  bodyStyles: {
+    fillColor: WHITE,
+    textColor: TEXT_DARK,
+    fontSize: 7.5,
+    lineColor: BORDER_LIGHT,
+    lineWidth: 0.2,
+    cellPadding: 1.8,
+  },
+  alternateRowStyles: {
+    fillColor: WHITE,
+  },
+};
+
+function combineBillNote(bill: BillEntry): string {
+  const ref = (bill.reference || '').trim();
+  const note = (bill.note || '').trim();
+  if (ref && note) return `${ref}\n${note}`;
+  return ref || note || '-';
 }
 
 export function exportBillsPdf(
@@ -125,82 +256,139 @@ export function exportBillsPdf(
   currency: CurrencyCode
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const contentW = pageWidth - MARGIN_X * 2; // 186mm on A4
+
   const totalDebit = bills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
   const totalCredit = bills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
-  const net = totalCredit - totalDebit;
+  const hasCredit = totalCredit > 0;
+  const net = hasCredit ? totalCredit - totalDebit : totalDebit;
 
-  let y = drawHeader(doc, {
-    subtitle: 'Bills Report (Debit & Credit)',
-    periodLabel,
-    accountName,
-    currency,
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: ${periodLabel} - ${accountName}`,
+    `Balance : ${currency} ${formatNumber(Math.abs(net))}`
+  );
 
-  y = drawSummaryRow(doc, y, [
-    { label: 'Total Debit', value: `${currency} ${formatNumber(totalDebit)}`, color: RED },
-    { label: 'Total Credit', value: `${currency} ${formatNumber(totalCredit)}`, color: GREEN },
-    {
-      label: 'Net Balance',
-      value: `${currency} ${formatNumber(net)}`,
-      color: net >= 0 ? GREEN : RED,
-    },
-    { label: 'Entries', value: String(bills.length) },
+  y = drawKeyTotals(doc, y, [
+    { label: 'Debit', value: `${currency} ${formatNumber(totalDebit)}` },
+    hasCredit ? { label: 'Credit', value: `${currency} ${formatNumber(totalCredit)}` } : { label: '', value: '' },
+    { label: 'Net', value: `${currency} ${formatNumber(net)}`, highlight: true },
   ]);
 
-  const rows = bills.map((b) => [
-    b.date,
-    b.time,
-    b.title,
-    b.category || '—',
-    b.reference || '—',
-    b.type === 'debit' ? formatNumber(b.amount) : '',
-    b.type === 'credit' ? formatNumber(b.amount) : '',
-  ]);
+  if (bills.length === 0) {
+    autoTable(doc, {
+      ...baseTableOptions,
+      startY: y,
+      head: [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']],
+      body: [['-', '-', 'No bill entries for this period.', '-', '-', '-']],
+    });
+    addSimpleFooters(doc);
+    doc.save(safeFilename('Bills_Report', periodSlug));
+    return;
+  }
 
-  autoTable(doc, {
-    startY: y,
-    head: [['Date', 'Time', 'Particulars', 'Category', 'Ref', `Debit (${currency})`, `Credit (${currency})`]],
-    body: rows.length > 0 ? rows : [['—', '—', 'No bill entries for this period.', '—', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: {
-      fillColor: NAVY,
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 8,
-    },
-    bodyStyles: {
-      fontSize: 8,
-      textColor: [30, 41, 59],
-    },
-    columnStyles: {
-      0: { cellWidth: 20 },
-      1: { cellWidth: 13 },
-      3: { cellWidth: 22 },
-      4: { cellWidth: 20 },
-      5: { halign: 'right', cellWidth: 24, textColor: RED, fontStyle: 'bold' },
-      6: { halign: 'right', cellWidth: 24, textColor: GREEN, fontStyle: 'bold' },
-    },
-    foot: [
-      [
-        '',
-        '',
-        'Totals',
-        '',
-        '',
-        formatNumber(totalDebit),
-        formatNumber(totalCredit),
-      ],
-    ],
-    footStyles: {
-      fillColor: NAVY_LIGHT,
-      textColor: NAVY,
-      fontStyle: 'bold',
-      fontSize: 8.5,
-      halign: 'right',
-    },
+  // Group bills by category so branches/categories render cleanly like the sample PDF
+  const groups = new Map<string, BillEntry[]>();
+  bills.forEach((b) => {
+    const key = (b.category || '').trim() || 'General';
+    const arr = groups.get(key) ?? [];
+    arr.push(b);
+    groups.set(key, arr);
+  });
+  const sortedGroups = Array.from(groups.entries()).sort(([a], [b]) => {
+    if (a === 'General') return 1;
+    if (b === 'General') return -1;
+    return a.localeCompare(b);
   });
 
-  addFooters(doc);
+  // Fixed proportional widths summing to 186mm
+  const colWidths = hasCredit
+    ? { idx: 8, date: 19, title: 43, cat: 30, debit: 22, credit: 22, notes: contentW - 144 }
+    : { idx: 8, date: 20, title: 46, cat: 34, debit: 24, credit: 0, notes: contentW - 132 };
+
+  const debitRightX =
+    MARGIN_X + colWidths.idx + colWidths.date + colWidths.title + colWidths.cat + colWidths.debit - 2;
+  const creditRightX = debitRightX + colWidths.credit;
+
+  let rowNum = 1;
+  sortedGroups.forEach(([groupName, groupBills]) => {
+    const gDebit = groupBills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
+    const gCredit = groupBills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
+    const gNet = hasCredit ? gCredit - gDebit : gDebit;
+
+    y = ensureSpace(doc, y, 22);
+    const rightMeta = hasCredit
+      ? `Debit ${formatNumber(gDebit)} | Credit ${formatNumber(gCredit)} | Net ${formatNumber(gNet)}`
+      : `Debit ${formatNumber(gDebit)} | Net ${formatNumber(gNet)}`;
+
+    const tableStartY = drawSectionHeading(doc, y, groupName, rightMeta);
+
+    const head = hasCredit
+      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes']]
+      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']];
+
+    const body = groupBills.map((b) => {
+      const idxStr = String(rowNum++);
+      const base = [
+        idxStr,
+        formatDateDMY(b.date),
+        b.title,
+        (b.category || '').trim() || '-',
+        b.type === 'debit' ? formatNumber(b.amount) : '',
+      ];
+      if (hasCredit) {
+        base.push(b.type === 'credit' ? formatNumber(b.amount) : '');
+      }
+      base.push(combineBillNote(b));
+      return base;
+    });
+
+    autoTable(doc, {
+      ...baseTableOptions,
+      startY: tableStartY,
+      head,
+      body,
+      columnStyles: hasCredit
+        ? {
+            0: { cellWidth: colWidths.idx },
+            1: { cellWidth: colWidths.date },
+            2: { cellWidth: colWidths.title },
+            3: { cellWidth: colWidths.cat },
+            4: { cellWidth: colWidths.debit, halign: 'right', textColor: DEBIT_RED, fontStyle: 'bold' },
+            5: { cellWidth: colWidths.credit, halign: 'right', textColor: CREDIT_GREEN, fontStyle: 'bold' },
+            6: { cellWidth: colWidths.notes },
+          }
+        : {
+            0: { cellWidth: colWidths.idx },
+            1: { cellWidth: colWidths.date },
+            2: { cellWidth: colWidths.title },
+            3: { cellWidth: colWidths.cat },
+            4: { cellWidth: colWidths.debit, halign: 'right', textColor: DEBIT_RED, fontStyle: 'bold' },
+            5: { cellWidth: colWidths.notes },
+          },
+    });
+
+    y = getLastTableY(doc, tableStartY + 12);
+    y = drawSubtotalRow(
+      doc,
+      y,
+      `${groupName} subtotal`,
+      formatNumber(gDebit),
+      debitRightX,
+      hasCredit ? { text: formatNumber(gCredit), x: creditRightX } : undefined
+    );
+  });
+
+  drawGrandTotalBar(
+    doc,
+    y + 1,
+    'GRAND TOTAL',
+    hasCredit ? `${currency} ${formatNumber(net)}` : formatNumber(totalDebit),
+    hasCredit ? undefined : debitRightX
+  );
+
+  addSimpleFooters(doc);
   doc.save(safeFilename('Bills_Report', periodSlug));
 }
 
@@ -216,45 +404,46 @@ export function exportCoinsPdf(
   const totalValue = coins.reduce((s, c) => s + c.totalAmount, 0);
   const uniqueMembers = new Set(coins.map((c) => c.memberName.toLowerCase())).size;
 
-  let y = drawHeader(doc, {
-    subtitle: 'Coins Report (Per Member)',
-    periodLabel,
-    accountName,
-    currency,
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: ${periodLabel} - Coins Report (${accountName})`,
+    `Total Value : ${currency} ${formatNumber(totalValue)}`
+  );
 
-  y = drawSummaryRow(doc, y, [
-    { label: 'Total Coins', value: totalCoins.toLocaleString('en-US') },
-    { label: 'Total Value', value: `${currency} ${formatNumber(totalValue)}`, color: GREEN },
+  y = drawKeyTotals(doc, y, [
+    { label: 'Coins', value: totalCoins.toLocaleString('en-US') },
     { label: 'Members', value: String(uniqueMembers) },
-    { label: 'Entries', value: String(coins.length) },
+    { label: 'Total', value: `${currency} ${formatNumber(totalValue)}`, highlight: true },
   ]);
 
   autoTable(doc, {
+    ...baseTableOptions,
     startY: y,
-    head: [['Date', 'Member', 'Coins', 'Unit Value', `Total (${currency})`, 'Note']],
+    head: [['#', 'Date', 'Member', 'Coins', 'Unit Value', `Total (${currency})`, 'Note']],
     body:
       coins.length > 0
-        ? coins.map((c) => [
-            c.date,
+        ? coins.map((c, idx) => [
+            String(idx + 1),
+            formatDateDMY(c.date),
             c.memberName,
             c.coins.toLocaleString('en-US'),
             formatNumber(c.valuePerCoin),
             formatNumber(c.totalAmount),
-            c.note || '—',
+            c.note || '-',
           ])
-        : [['—', 'No coin entries for this period.', '—', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
-    bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59] },
+        : [['-', '-', 'No coin entries for this period.', '-', '-', '-', '-']],
     columnStyles: {
-      2: { halign: 'right' },
-      3: { halign: 'right' },
-      4: { halign: 'right', fontStyle: 'bold', textColor: NAVY },
+      0: { cellWidth: 9 },
+      1: { cellWidth: 22 },
+      3: { halign: 'right', cellWidth: 20 },
+      4: { halign: 'right', cellWidth: 22 },
+      5: { halign: 'right', cellWidth: 28, fontStyle: 'bold' },
     },
   });
 
-  addFooters(doc);
+  drawGrandTotalBar(doc, getLastTableY(doc, y + 12) + 2, 'GRAND TOTAL', `${currency} ${formatNumber(totalValue)}`);
+
+  addSimpleFooters(doc);
   doc.save(safeFilename('Coins_Report', periodSlug));
 }
 
@@ -263,52 +452,50 @@ export function exportNotesPdf(
   periodLabel: string,
   periodSlug: string,
   accountName: string,
-  currency: CurrencyCode
+  _currency: CurrencyCode
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const tasks = notes.filter((n) => n.isTask);
   const doneCount = tasks.filter((n) => n.completed).length;
 
-  let y = drawHeader(doc, {
-    subtitle: 'Notes & Daily Tasks Report',
-    periodLabel,
-    accountName,
-    currency,
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: ${periodLabel} - Notes & Tasks (${accountName})`,
+    `Records : ${notes.length} (${doneCount}/${tasks.length} tasks done)`
+  );
 
-  y = drawSummaryRow(doc, y, [
-    { label: 'Total Records', value: String(notes.length) },
-    { label: 'Tasks', value: String(tasks.length) },
-    { label: 'Completed', value: String(doneCount), color: GREEN },
-    { label: 'Pending', value: String(tasks.length - doneCount), color: tasks.length - doneCount > 0 ? RED : GREEN },
+  y = drawKeyTotals(doc, y, [
+    { label: 'Total', value: String(notes.length) },
+    { label: 'Completed', value: String(doneCount) },
+    { label: 'Pending', value: String(tasks.length - doneCount), highlight: true },
   ]);
 
   autoTable(doc, {
+    ...baseTableOptions,
     startY: y,
-    head: [['Date', 'Type', 'Title', 'Status', 'Priority', 'Details']],
+    head: [['#', 'Date', 'Type', 'Title', 'Status', 'Priority', 'Details']],
     body:
       notes.length > 0
-        ? notes.map((n) => [
-            n.date,
+        ? notes.map((n, idx) => [
+            String(idx + 1),
+            formatDateDMY(n.date),
             n.isTask ? 'Task' : 'Note',
             n.title,
             n.isTask ? (n.completed ? 'Done' : 'Pending') : 'Saved',
             n.priority.charAt(0).toUpperCase() + n.priority.slice(1),
-            n.content || '—',
+            n.content || '-',
           ])
-        : [['—', '—', 'No notes or tasks for this period.', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
-    bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59] },
+        : [['-', '-', '-', 'No notes or tasks for this period.', '-', '-', '-']],
     columnStyles: {
-      0: { cellWidth: 21 },
-      1: { cellWidth: 14 },
-      3: { cellWidth: 18 },
-      4: { cellWidth: 17 },
+      0: { cellWidth: 9 },
+      1: { cellWidth: 21 },
+      2: { cellWidth: 14 },
+      4: { cellWidth: 18 },
+      5: { cellWidth: 17 },
     },
   });
 
-  addFooters(doc);
+  addSimpleFooters(doc);
   doc.save(safeFilename('Notes_Tasks_Report', periodSlug));
 }
 
@@ -316,7 +503,7 @@ export function exportDenominationPdf(
   denom: DenominationEntry | null,
   dateKey: string,
   accountName: string,
-  currency: CurrencyCode
+  _currency: CurrencyCode
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const totalNotes = denom
@@ -327,54 +514,59 @@ export function exportDenominationPdf(
     : 0;
   const grandTotal = denom ? denom.totalAmount : 0;
 
-  let y = drawHeader(doc, {
-    subtitle: 'Cash Denomination Report (AED)',
-    periodLabel: formatDateHuman(dateKey),
-    accountName,
-    currency: 'AED',
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: ${formatDateHuman(dateKey)} - Cash Denomination (${accountName})`,
+    `Grand Total : AED ${formatNumber(grandTotal)}`
+  );
 
-  y = drawSummaryRow(doc, y, [
-    { label: 'Total Notes', value: String(totalNotes) },
-    { label: 'Total Coins', value: String(totalCoins) },
-    { label: 'Grand Total', value: `AED ${formatNumber(grandTotal)}`, color: GREEN },
+  y = drawKeyTotals(doc, y, [
+    { label: 'Notes', value: String(totalNotes) },
+    { label: 'Coins', value: String(totalCoins) },
+    { label: 'Total', value: `AED ${formatNumber(grandTotal)}`, highlight: true },
   ]);
 
-  const rows = AED_DENOMINATIONS.map((def) => {
+  const rows = AED_DENOMINATIONS.map((def, idx) => {
     const count = denom?.counts[def.key] ?? 0;
     const subtotal = Math.round(count * def.value * 100) / 100;
-    return [def.label, def.kind === 'note' ? 'Note' : 'Coin', String(count), formatNumber(subtotal)];
+    return [
+      String(idx + 1),
+      def.label,
+      def.kind === 'note' ? 'Note' : 'Coin',
+      String(count),
+      formatNumber(subtotal),
+    ];
   });
 
   autoTable(doc, {
+    ...baseTableOptions,
     startY: y,
-    head: [['Denomination', 'Type', 'Count', 'Subtotal (AED)']],
+    head: [['#', 'Denomination', 'Type', 'Count', 'Subtotal (AED)']],
     body: rows,
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 9 },
-    bodyStyles: { fontSize: 9, textColor: [30, 41, 59] },
     columnStyles: {
-      2: { halign: 'right' },
-      3: { halign: 'right', fontStyle: 'bold' },
-    },
-    foot: [['', '', 'Total Cash', `AED ${formatNumber(grandTotal)}`]],
-    footStyles: {
-      fillColor: NAVY_LIGHT,
-      textColor: NAVY,
-      fontStyle: 'bold',
-      fontSize: 9.5,
-      halign: 'right',
+      0: { cellWidth: 10 },
+      2: { cellWidth: 22 },
+      3: { halign: 'right', cellWidth: 24 },
+      4: { halign: 'right', cellWidth: 38, fontStyle: 'bold' },
     },
   });
 
+  let finalY = drawGrandTotalBar(
+    doc,
+    getLastTableY(doc, y + 70) + 2,
+    'TOTAL CASH',
+    `AED ${formatNumber(grandTotal)}`
+  );
+
   if (denom?.note) {
-    const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 90;
-    doc.setFontSize(9);
-    doc.setTextColor(...SLATE_TEXT);
-    doc.text(`Note: ${denom.note}`, 14, finalY + 10);
+    finalY = ensureSpace(doc, finalY, 10);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...TEXT_MUTED);
+    doc.text(`Note: ${denom.note}`, MARGIN_X, finalY + 3);
   }
 
-  addFooters(doc);
+  addSimpleFooters(doc);
   doc.save(safeFilename('Denomination_Report', dateKey));
 }
 
@@ -390,100 +582,129 @@ export function exportFullDailyPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const totalDebit = bills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
   const totalCredit = bills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
+  const hasCredit = totalCredit > 0;
+  const billsNet = hasCredit ? totalCredit - totalDebit : totalDebit;
   const totalCoinsVal = coins.reduce((s, c) => s + c.totalAmount, 0);
   const cashTotal = denom?.totalAmount ?? 0;
 
-  let y = drawHeader(doc, {
-    subtitle: 'Complete Daily Summary',
-    periodLabel: formatDateHuman(dateKey),
-    accountName,
-    currency,
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: ${formatDateHuman(dateKey)} - Daily Summary (${accountName})`,
+    `Balance : ${currency} ${formatNumber(Math.abs(billsNet))}  |  Cash Count : AED ${formatNumber(cashTotal)}`
+  );
 
-  y = drawSummaryRow(doc, y, [
-    { label: 'Bills Debit', value: `${currency} ${formatNumber(totalDebit)}`, color: RED },
-    { label: 'Bills Credit', value: `${currency} ${formatNumber(totalCredit)}`, color: GREEN },
-    { label: 'Coins Total', value: `${currency} ${formatNumber(totalCoinsVal)}` },
-    { label: 'Cash Count', value: `AED ${formatNumber(cashTotal)}` },
+  y = drawKeyTotals(doc, y, [
+    { label: 'Debit', value: `${currency} ${formatNumber(totalDebit)}` },
+    hasCredit
+      ? { label: 'Credit', value: `${currency} ${formatNumber(totalCredit)}` }
+      : { label: 'Coins', value: `${currency} ${formatNumber(totalCoinsVal)}` },
+    { label: 'Net', value: `${currency} ${formatNumber(billsNet)}`, highlight: true },
   ]);
 
-  // Bills table
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(...NAVY);
-  doc.text('1. Daily Bills', 14, y + 3);
+  // 1. Daily Bills
+  y = drawSectionHeading(
+    doc,
+    y,
+    '1. Daily Bills',
+    `Debit ${formatNumber(totalDebit)}${hasCredit ? ` | Credit ${formatNumber(totalCredit)}` : ''}`
+  );
   autoTable(doc, {
-    startY: y + 6,
-    head: [['Time', 'Particulars', 'Category', `Debit (${currency})`, `Credit (${currency})`]],
+    ...baseTableOptions,
+    startY: y,
+    head: hasCredit
+      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes']]
+      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']],
     body:
       bills.length > 0
-        ? bills.map((b) => [
-            b.time,
-            b.title,
-            b.category || '—',
-            b.type === 'debit' ? formatNumber(b.amount) : '',
-            b.type === 'credit' ? formatNumber(b.amount) : '',
-          ])
-        : [['—', 'No bills recorded.', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, fontSize: 8 },
-    bodyStyles: { fontSize: 8 },
-    columnStyles: {
-      3: { halign: 'right', textColor: RED, fontStyle: 'bold' },
-      4: { halign: 'right', textColor: GREEN, fontStyle: 'bold' },
-    },
+        ? bills.map((b, idx) => {
+            const row = [
+              String(idx + 1),
+              formatDateDMY(b.date),
+              b.title,
+              (b.category || '').trim() || '-',
+              b.type === 'debit' ? formatNumber(b.amount) : '',
+            ];
+            if (hasCredit) row.push(b.type === 'credit' ? formatNumber(b.amount) : '');
+            row.push(combineBillNote(b));
+            return row;
+          })
+        : [hasCredit ? ['-', '-', 'No bills recorded.', '-', '-', '-', '-'] : ['-', '-', 'No bills recorded.', '-', '-', '-']],
+    columnStyles: hasCredit
+      ? {
+          0: { cellWidth: 8 },
+          1: { cellWidth: 20 },
+          4: { halign: 'right', cellWidth: 22, textColor: DEBIT_RED, fontStyle: 'bold' },
+          5: { halign: 'right', cellWidth: 22, textColor: CREDIT_GREEN, fontStyle: 'bold' },
+        }
+      : {
+          0: { cellWidth: 8 },
+          1: { cellWidth: 20 },
+          4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
+        },
   });
 
-  let nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30) + 10;
+  y = getLastTableY(doc, y + 12) + 8;
 
-  // Coins table
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(...NAVY);
-  doc.text('2. Daily Coins', 14, nextY);
+  // 2. Daily Coins
+  y = ensureSpace(doc, y, 22);
+  y = drawSectionHeading(doc, y, '2. Daily Coins', `Total ${currency} ${formatNumber(totalCoinsVal)}`);
   autoTable(doc, {
-    startY: nextY + 3,
-    head: [['Member', 'Coins', 'Unit Value', `Total (${currency})`, 'Note']],
+    ...baseTableOptions,
+    startY: y,
+    head: [['#', 'Member', 'Coins', 'Unit Value', `Total (${currency})`, 'Note']],
     body:
       coins.length > 0
-        ? coins.map((c) => [c.memberName, String(c.coins), formatNumber(c.valuePerCoin), formatNumber(c.totalAmount), c.note || '—'])
-        : [['No coins recorded.', '—', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, fontSize: 8 },
-    bodyStyles: { fontSize: 8 },
+        ? coins.map((c, idx) => [
+            String(idx + 1),
+            c.memberName,
+            c.coins.toLocaleString('en-US'),
+            formatNumber(c.valuePerCoin),
+            formatNumber(c.totalAmount),
+            c.note || '-',
+          ])
+        : [['-', 'No coins recorded.', '-', '-', '-', '-']],
     columnStyles: {
-      1: { halign: 'right' },
-      2: { halign: 'right' },
-      3: { halign: 'right', fontStyle: 'bold' },
+      0: { cellWidth: 8 },
+      2: { halign: 'right', cellWidth: 20 },
+      3: { halign: 'right', cellWidth: 22 },
+      4: { halign: 'right', cellWidth: 26, fontStyle: 'bold' },
     },
   });
 
-  nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? nextY + 30) + 10;
+  y = getLastTableY(doc, y + 12) + 8;
 
-  // Notes & Tasks
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(...NAVY);
-  doc.text('3. Daily Notes & Tasks', 14, nextY);
+  // 3. Daily Notes & Tasks
+  y = ensureSpace(doc, y, 22);
+  y = drawSectionHeading(doc, y, '3. Daily Notes & Tasks', `${notes.length} items`);
   autoTable(doc, {
-    startY: nextY + 3,
-    head: [['Type', 'Title', 'Status', 'Priority', 'Details']],
+    ...baseTableOptions,
+    startY: y,
+    head: [['#', 'Type', 'Title', 'Status', 'Priority', 'Details']],
     body:
       notes.length > 0
-        ? notes.map((n) => [
+        ? notes.map((n, idx) => [
+            String(idx + 1),
             n.isTask ? 'Task' : 'Note',
             n.title,
             n.isTask ? (n.completed ? 'Done' : 'Pending') : 'Saved',
-            n.priority,
-            n.content || '—',
+            n.priority.charAt(0).toUpperCase() + n.priority.slice(1),
+            n.content || '-',
           ])
-        : [['—', 'No notes or tasks recorded.', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, fontSize: 8 },
-    bodyStyles: { fontSize: 8 },
+        : [['-', '-', 'No notes or tasks recorded.', '-', '-', '-']],
+    columnStyles: {
+      0: { cellWidth: 8 },
+      1: { cellWidth: 14 },
+      3: { cellWidth: 18 },
+      4: { cellWidth: 17 },
+    },
   });
 
-  addFooters(doc);
+  if (denom) {
+    y = getLastTableY(doc, y + 12) + 8;
+    drawGrandTotalBar(doc, y, 'CASH DENOMINATION TOTAL', `AED ${formatNumber(cashTotal)}`);
+  }
+
+  addSimpleFooters(doc);
   doc.save(safeFilename('Daily_Summary', dateKey));
 }
 
@@ -501,31 +722,31 @@ export function exportNcndPdf(
     0
   );
 
-  let y = drawHeader(doc, {
-    subtitle: 'Fly NCND Report (Cash Received & Pending)',
-    periodLabel,
-    accountName,
-    currency,
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: ${periodLabel} - Fly NCND Report (${accountName})`,
+    `Pending Balance : ${currency} ${formatNumber(totalPending)}`
+  );
 
-  y = drawSummaryRow(doc, y, [
+  y = drawKeyTotals(doc, y, [
     { label: 'Total NCND', value: `${currency} ${formatNumber(totalBills)}` },
-    { label: 'Cash Received', value: `${currency} ${formatNumber(totalReceived)}`, color: GREEN },
-    { label: 'Pending Balance', value: `${currency} ${formatNumber(totalPending)}`, color: totalPending > 0 ? RED : GREEN },
-    { label: 'Bills', value: String(items.length) },
+    { label: 'Received', value: `${currency} ${formatNumber(totalReceived)}` },
+    { label: 'Pending', value: `${currency} ${formatNumber(totalPending)}`, highlight: true },
   ]);
 
   autoTable(doc, {
+    ...baseTableOptions,
     startY: y,
-    head: [['Date', 'Particulars', 'Bill Amt', 'Cash Received', 'Pending', 'Status']],
+    head: [['#', 'Date', 'Bill Name', 'Bill Amt', 'Cash Received', 'Pending', 'Status']],
     body:
       items.length > 0
-        ? items.map(({ bill, settlement }) => {
+        ? items.map(({ bill, settlement }, idx) => {
             const recv = settlement?.cashReceived ?? 0;
             const pend = Math.max(0, bill.amount - recv);
             const status = pend <= 0 ? 'Received' : recv > 0 ? 'Partial' : 'Pending';
             return [
-              bill.date,
+              String(idx + 1),
+              formatDateDMY(bill.date),
               bill.title,
               formatNumber(bill.amount),
               formatNumber(recv),
@@ -533,19 +754,25 @@ export function exportNcndPdf(
               status,
             ];
           })
-        : [['—', 'No Fly NCND bills found.', '—', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
-    bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+        : [['-', '-', 'No Fly NCND bills found.', '-', '-', '-', '-']],
     columnStyles: {
-      2: { halign: 'right' },
-      3: { halign: 'right', textColor: GREEN, fontStyle: 'bold' },
-      4: { halign: 'right', textColor: RED, fontStyle: 'bold' },
-      5: { halign: 'center' },
+      0: { cellWidth: 8 },
+      1: { cellWidth: 21 },
+      3: { halign: 'right', cellWidth: 24 },
+      4: { halign: 'right', cellWidth: 26, textColor: CREDIT_GREEN, fontStyle: 'bold' },
+      5: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
+      6: { halign: 'center', cellWidth: 20 },
     },
   });
 
-  addFooters(doc);
+  drawGrandTotalBar(
+    doc,
+    getLastTableY(doc, y + 12) + 2,
+    'PENDING TOTAL',
+    `${currency} ${formatNumber(totalPending)}`
+  );
+
+  addSimpleFooters(doc);
   doc.save(safeFilename('Fly_NCND_Report', periodLabel));
 }
 
@@ -558,45 +785,63 @@ export function exportAbove10kPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const totalDebit = bills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
   const totalCredit = bills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
-  const net = totalCredit - totalDebit;
+  const hasCredit = totalCredit > 0;
+  const net = hasCredit ? totalCredit - totalDebit : totalDebit;
 
-  let y = drawHeader(doc, {
-    subtitle: `High-Value Bills (${thresholdLabel})`,
-    periodLabel: `All recorded dates (${thresholdLabel})`,
-    accountName,
-    currency,
-  });
+  let y = drawSimpleHeader(
+    doc,
+    `Period: All dates (${thresholdLabel}) - ${accountName}`,
+    `Balance : ${currency} ${formatNumber(Math.abs(net))}`
+  );
 
-  y = drawSummaryRow(doc, y, [
-    { label: 'Debit', value: `${currency} ${formatNumber(totalDebit)}`, color: RED },
-    { label: 'Credit', value: `${currency} ${formatNumber(totalCredit)}`, color: GREEN },
-    { label: 'Net', value: `${currency} ${formatNumber(net)}`, color: net >= 0 ? GREEN : RED },
-    { label: 'Entries', value: String(bills.length) },
+  y = drawKeyTotals(doc, y, [
+    { label: 'Debit', value: `${currency} ${formatNumber(totalDebit)}` },
+    hasCredit ? { label: 'Credit', value: `${currency} ${formatNumber(totalCredit)}` } : { label: '', value: '' },
+    { label: 'Net', value: `${currency} ${formatNumber(net)}`, highlight: true },
   ]);
 
   autoTable(doc, {
+    ...baseTableOptions,
     startY: y,
-    head: [['Date', 'Time', 'Particulars', 'Category', `Debit (${currency})`, `Credit (${currency})`]],
+    head: hasCredit
+      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes']]
+      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']],
     body:
       bills.length > 0
-        ? bills.map((b) => [
-            b.date,
-            b.time,
-            b.title,
-            b.category || '—',
-            b.type === 'debit' ? formatNumber(b.amount) : '',
-            b.type === 'credit' ? formatNumber(b.amount) : '',
-          ])
-        : [['—', '—', 'No bills above threshold.', '—', '—', '—']],
-    theme: 'grid',
-    headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
-    bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
-    columnStyles: {
-      4: { halign: 'right', textColor: RED, fontStyle: 'bold' },
-      5: { halign: 'right', textColor: GREEN, fontStyle: 'bold' },
-    },
+        ? bills.map((b, idx) => {
+            const row = [
+              String(idx + 1),
+              formatDateDMY(b.date),
+              b.title,
+              (b.category || '').trim() || '-',
+              b.type === 'debit' ? formatNumber(b.amount) : '',
+            ];
+            if (hasCredit) row.push(b.type === 'credit' ? formatNumber(b.amount) : '');
+            row.push(combineBillNote(b));
+            return row;
+          })
+        : [hasCredit ? ['-', '-', 'No bills above threshold.', '-', '-', '-', '-'] : ['-', '-', 'No bills above threshold.', '-', '-', '-']],
+    columnStyles: hasCredit
+      ? {
+          0: { cellWidth: 8 },
+          1: { cellWidth: 20 },
+          4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
+          5: { halign: 'right', cellWidth: 24, textColor: CREDIT_GREEN, fontStyle: 'bold' },
+        }
+      : {
+          0: { cellWidth: 8 },
+          1: { cellWidth: 20 },
+          4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
+        },
   });
 
-  addFooters(doc);
+  drawGrandTotalBar(
+    doc,
+    getLastTableY(doc, y + 12) + 2,
+    'GRAND TOTAL',
+    `${currency} ${formatNumber(Math.abs(net))}`
+  );
+
+  addSimpleFooters(doc);
   doc.save(safeFilename('Above_10k_Report', new Date().toISOString().slice(0, 10)));
 }

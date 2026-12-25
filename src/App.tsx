@@ -598,6 +598,7 @@ function FlyBookApp() {
                 {activeTab === 'bills' && (
                   <BillsView
                     uid={uid}
+                    accountName={accountName}
                     selectedDate={selectedDate}
                     isDayOpen={isDayOpen}
                     currency={currency}
