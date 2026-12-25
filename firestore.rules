@@ -96,12 +96,13 @@ service cloud.firestore {
 
     function isValidBill(data) {
       return data.keys().hasAll(['ownerId', 'date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'time', 'type', 'title', 'memberName', 'category', 'amount', 'reference', 'note', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && isValidTimeStr(data.time)
         && data.type in ['debit', 'credit']
         && isBoundedString(data.title, 1, 160)
+        && (!('memberName' in data) || isBoundedString(data.memberName, 0, 100))
         && isBoundedString(data.category, 0, 60)
         && isPosNumber(data.amount, 100000000)
         && isBoundedString(data.reference, 0, 80)
@@ -112,10 +113,13 @@ service cloud.firestore {
 
     function isValidCoin(data) {
       return data.keys().hasAll(['ownerId', 'date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'memberName', 'branch', 'todayCount', 'oldCount', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && isValidDateStr(data.date)
         && isBoundedString(data.memberName, 1, 100)
+        && (!('branch' in data) || isBoundedString(data.branch, 0, 60))
+        && (!('todayCount' in data) || isNonNegNumber(data.todayCount, 10000000))
+        && (!('oldCount' in data) || isNonNegNumber(data.oldCount, 10000000))
         && isNonNegNumber(data.coins, 10000000)
         && isNonNegNumber(data.valuePerCoin, 100000)
         && isNonNegNumber(data.totalAmount, 100000000)
@@ -301,7 +305,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'time', 'type', 'title', 'category', 'amount', 'reference', 'note', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'time', 'type', 'title', 'memberName', 'category', 'amount', 'reference', 'note', 'updatedAt']);
       allow delete: if isActiveUser() && isValidId(billId);
     }
 
@@ -320,7 +324,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'memberName', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'memberName', 'branch', 'todayCount', 'oldCount', 'coins', 'valuePerCoin', 'totalAmount', 'note', 'updatedAt']);
       allow delete: if isActiveUser() && isValidId(coinId);
     }
 

@@ -3,6 +3,7 @@ import { Check, CheckSquare, Pencil, Plus, Square, Trash2, X } from 'lucide-reac
 import { FIELD_LIMITS, type NoteTaskEntry, type TaskPriority } from '../types/flybook';
 import { createNoteTask, deleteNoteTask, toggleTaskCompleted, updateNoteTask } from '../lib/flybookService';
 import { DayLockBanner } from './DayLockBanner';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface Props {
   uid: string;
@@ -31,7 +32,8 @@ export const NotesTasksView: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending' | 'done' | 'notes'>('all');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NoteTaskEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const dayItems = useMemo(
     () => notes.filter((n) => n.date === selectedDate),
@@ -114,13 +116,18 @@ export const NotesTasksView: React.FC<Props> = ({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!isDayOpen) return;
+  const confirmDelete = async () => {
+    if (!isDayOpen || !deleteTarget) return;
+    setDeleting(true);
     try {
-      await deleteNoteTask(uid, id, dualDbEnabled);
-      setConfirmDeleteId(null);
+      await deleteNoteTask(uid, deleteTarget.id, dualDbEnabled);
+      if (editingId === deleteTarget.id) resetForm();
+      setDeleteTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -340,43 +347,22 @@ export const NotesTasksView: React.FC<Props> = ({
 
                 {isDayOpen && (
                   <div className="flex items-center gap-1 shrink-0">
-                    {confirmDeleteId === n.id ? (
-                      <span className="inline-flex items-center gap-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(n.id)}
-                          className="font-medium text-[#B91C1C] dark:text-red-400"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="text-slate-500"
-                        >
-                          Cancel
-                        </button>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => startEdit(n)}
-                          className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white"
-                          aria-label="Edit item"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(n.id)}
-                          className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400"
-                          aria-label="Delete item"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => startEdit(n)}
+                      className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white cursor-pointer"
+                      aria-label="Edit item"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(n)}
+                      className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 cursor-pointer"
+                      aria-label="Delete item"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 )}
               </div>
@@ -384,6 +370,15 @@ export const NotesTasksView: React.FC<Props> = ({
           </div>
         )}
       </section>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.isTask ? 'Delete Task' : 'Delete Note'}
+        itemLabel={deleteTarget?.title}
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 };

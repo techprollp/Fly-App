@@ -35,6 +35,19 @@ export const BILL_CATEGORIES = [
   'Other',
 ];
 
+export const BRANCH_NAMES = [
+  'Abu Dhabi',
+  'Al Ain',
+  'Dubai',
+  'Fujairah',
+  'Ras Al Khaimah',
+  'Ras Al Khor',
+  'Sharjah',
+  'Ajman',
+  'Umm Al Quwain',
+  'Fly NCND',
+];
+
 export interface DenominationKeyDef {
   key: keyof DenomCounts;
   label: string;
@@ -144,6 +157,7 @@ export interface BillEntry {
   time: string;
   type: BillType;
   title: string;
+  memberName?: string;
   category: string;
   amount: number;
   reference: string;
@@ -157,6 +171,9 @@ export interface CoinEntry {
   ownerId: string;
   date: string;
   memberName: string;
+  branch?: string;
+  todayCount?: number;
+  oldCount?: number;
   coins: number;
   valuePerCoin: number;
   totalAmount: number;
@@ -227,7 +244,16 @@ export interface MemberEntry {
 export function isFlyNcndBill(bill: Pick<BillEntry, 'category' | 'title'>): boolean {
   const cat = (bill.category || '').trim().toLowerCase();
   const title = (bill.title || '').trim().toLowerCase();
-  return cat === 'fly ncnd' || cat.includes('ncnd') || title.includes('fly ncnd') || title.includes('ncnd');
+  const catCompact = cat.replace(/\s+/g, '');
+  const titleCompact = title.replace(/\s+/g, '');
+  return (
+    cat === 'fly ncnd' ||
+    cat.includes('ncnd') ||
+    catCompact.includes('flyncnd') ||
+    title.includes('fly ncnd') ||
+    title.includes('ncnd') ||
+    titleCompact.includes('flyncnd')
+  );
 }
 
 export function memberIdFromName(rawName: string): string {

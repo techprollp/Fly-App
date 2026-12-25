@@ -604,6 +604,7 @@ function FlyBookApp() {
                     currency={currency}
                     dualDbEnabled={dualDbEnabled}
                     bills={bills}
+                    members={members}
                     onOpenDayPage={() => navigate('day-open')}
                   />
                 )}

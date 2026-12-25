@@ -280,7 +280,7 @@ export function exportBillsPdf(
     autoTable(doc, {
       ...baseTableOptions,
       startY: y,
-      head: [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']],
+      head: [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Notes']],
       body: [['-', '-', 'No bill entries for this period.', '-', '-', '-']],
     });
     addSimpleFooters(doc);
@@ -325,8 +325,8 @@ export function exportBillsPdf(
     const tableStartY = drawSectionHeading(doc, y, groupName, rightMeta);
 
     const head = hasCredit
-      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes']]
-      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']];
+      ? [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Credit', 'Notes']]
+      : [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Notes']];
 
     const body = groupBills.map((b) => {
       const idxStr = String(rowNum++);
@@ -334,7 +334,7 @@ export function exportBillsPdf(
         idxStr,
         formatDateDMY(b.date),
         b.title,
-        (b.category || '').trim() || '-',
+        (b.memberName || '').trim() || (b.category || '').trim() || '-',
         b.type === 'debit' ? formatNumber(b.amount) : '',
       ];
       if (hasCredit) {
@@ -737,7 +737,7 @@ export function exportNcndPdf(
   autoTable(doc, {
     ...baseTableOptions,
     startY: y,
-    head: [['#', 'Date', 'Bill Name', 'Bill Amt', 'Cash Received', 'Pending', 'Status']],
+    head: [['#', 'Date', 'AWB', 'Bill Name', 'Bill Amt', 'Received', 'Pending', 'Status']],
     body:
       items.length > 0
         ? items.map(({ bill, settlement }, idx) => {
@@ -747,21 +747,23 @@ export function exportNcndPdf(
             return [
               String(idx + 1),
               formatDateDMY(bill.date),
-              bill.title,
+              bill.reference || '-',
+              bill.memberName ? `${bill.title} (${bill.memberName})` : bill.title,
               formatNumber(bill.amount),
               formatNumber(recv),
               formatNumber(pend),
               status,
             ];
           })
-        : [['-', '-', 'No Fly NCND bills found.', '-', '-', '-', '-']],
+        : [['-', '-', '-', 'No Fly NCND bills found.', '-', '-', '-', '-']],
     columnStyles: {
       0: { cellWidth: 8 },
-      1: { cellWidth: 21 },
-      3: { halign: 'right', cellWidth: 24 },
-      4: { halign: 'right', cellWidth: 26, textColor: CREDIT_GREEN, fontStyle: 'bold' },
-      5: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
-      6: { halign: 'center', cellWidth: 20 },
+      1: { cellWidth: 19 },
+      2: { cellWidth: 20 },
+      4: { halign: 'right', cellWidth: 22 },
+      5: { halign: 'right', cellWidth: 22, textColor: CREDIT_GREEN, fontStyle: 'bold' },
+      6: { halign: 'right', cellWidth: 22, textColor: DEBIT_RED, fontStyle: 'bold' },
+      7: { halign: 'center', cellWidth: 18 },
     },
   });
 

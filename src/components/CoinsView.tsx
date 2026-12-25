@@ -1,10 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
-import { FIELD_LIMITS, type CoinEntry, type CurrencyCode, type MemberEntry } from '../types/flybook';
+import {
+  BRANCH_NAMES,
+  FIELD_LIMITS,
+  type CoinEntry,
+  type CurrencyCode,
+  type MemberEntry,
+} from '../types/flybook';
 import { formatMoney, formatNumber } from '../lib/dateUtils';
 import { createCoin, deleteCoin, updateCoin } from '../lib/flybookService';
 import { DayLockBanner } from './DayLockBanner';
 import { EntryModal } from './EntryModal';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface Props {
   uid: string;
@@ -30,13 +37,16 @@ export const CoinsView: React.FC<Props> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [memberName, setMemberName] = useState('');
-  const [coinCount, setCoinCount] = useState('');
-  const [valuePerCoin, setValuePerCoin] = useState('1');
+  const [branch, setBranch] = useState('');
+  const [todayCount, setTodayCount] = useState('');
+  const [oldCount, setOldCount] = useState('');
+  const [coinCash, setCoinCash] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CoinEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const dayCoins = useMemo(
     () => coins.filter((c) => c.date === selectedDate),
@@ -61,13 +71,18 @@ export const CoinsView: React.FC<Props> = ({
     };
   }, [dayCoins]);
 
-  const liveTotal = (Number(coinCount) || 0) * (Number(valuePerCoin) || 0);
+  const parsedToday = Math.max(0, Number(todayCount) || 0);
+  const parsedOld = Math.max(0, Number(oldCount) || 0);
+  const autoTotalCount = parsedToday + parsedOld;
+  const hasCountInput = todayCount !== '' || oldCount !== '';
 
   const resetInputs = () => {
     setEditingId(null);
     setMemberName('');
-    setCoinCount('');
-    setValuePerCoin('1');
+    setBranch('');
+    setTodayCount('');
+    setOldCount('');
+    setCoinCash('');
     setNote('');
   };
 
@@ -95,13 +110,20 @@ export const CoinsView: React.FC<Props> = ({
       return;
     }
 
+    const cashAmt = Math.max(0, Number(coinCash) || 0);
+    const unitVal = autoTotalCount > 0 ? Math.round((cashAmt / autoTotalCount) * 10000) / 10000 : cashAmt;
+
     setSaving(true);
     try {
       const payload = {
         date: selectedDate,
         memberName,
-        coins: Number(coinCount) || 0,
-        valuePerCoin: Number(valuePerCoin) || 0,
+        branch,
+        todayCount: parsedToday,
+        oldCount: parsedOld,
+        coins: autoTotalCount,
+        valuePerCoin: unitVal,
+        totalAmountOverride: cashAmt,
         note,
       };
       if (editingId) {
@@ -123,21 +145,30 @@ export const CoinsView: React.FC<Props> = ({
     if (!isDayOpen) return;
     setEditingId(c.id);
     setMemberName(c.memberName);
-    setCoinCount(String(c.coins));
-    setValuePerCoin(String(c.valuePerCoin));
+    setBranch(c.branch || '');
+    const t = c.todayCount ?? c.coins;
+    const o = c.oldCount ?? 0;
+    setTodayCount(String(t));
+    setOldCount(String(o));
+    setCoinCash(String(c.totalAmount));
     setNote(c.note || '');
     setFeedback(null);
     setError(null);
     setModalOpen(true);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!isDayOpen) return;
+  const confirmDelete = async () => {
+    if (!isDayOpen || !deleteTarget) return;
+    setDeleting(true);
     try {
-      await deleteCoin(uid, id, dualDbEnabled);
-      setConfirmDeleteId(null);
+      await deleteCoin(uid, deleteTarget.id, dualDbEnabled);
+      if (editingId === deleteTarget.id) closeModal();
+      setDeleteTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete entry.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -147,13 +178,13 @@ export const CoinsView: React.FC<Props> = ({
 
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Coins</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Payment Count</p>
           <p className="mt-1.5 font-mono text-xl font-semibold text-[#1B2A4A] dark:text-slate-100 tabular-nums">
             {totals.totalCoins.toLocaleString('en-US')}
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Value</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Coin Cash</p>
           <p className="mt-1.5 font-mono text-xl font-semibold text-[#15803D] dark:text-emerald-400 tabular-nums">
             {formatMoney(totals.totalAmount, currency)}
           </p>
@@ -204,47 +235,40 @@ export const CoinsView: React.FC<Props> = ({
                 <thead>
                   <tr className="bg-[#1B2A4A] text-white text-xs font-semibold">
                     <th className="py-3 px-4">Member</th>
-                    <th className="py-3 px-4 text-right">Coins</th>
-                    <th className="py-3 px-4 text-right">Unit</th>
-                    <th className="py-3 px-4 text-right">Total ({currency})</th>
+                    <th className="py-3 px-4">Branch</th>
+                    <th className="py-3 px-4 text-right">Today</th>
+                    <th className="py-3 px-4 text-right">Old</th>
+                    <th className="py-3 px-4 text-right">Total</th>
+                    <th className="py-3 px-4 text-right">Cash ({currency})</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                  {dayCoins.map((c) => (
-                    <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4">
-                        <p className="font-medium text-slate-900 dark:text-slate-100">{c.memberName}</p>
-                        {c.note && <p className="text-xs text-slate-500 dark:text-slate-400">{c.note}</p>}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                        {c.coins.toLocaleString('en-US')}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {formatNumber(c.valuePerCoin)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-[#15803D] dark:text-emerald-400">
-                        {formatNumber(c.totalAmount)}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {confirmDeleteId === c.id ? (
-                          <span className="inline-flex items-center gap-2 text-xs">
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(c.id)}
-                              className="font-medium text-[#B91C1C] dark:text-red-400"
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-slate-500"
-                            >
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
+                  {dayCoins.map((c) => {
+                    const tCount = c.todayCount ?? c.coins;
+                    const oCount = c.oldCount ?? 0;
+                    return (
+                      <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-slate-900 dark:text-slate-100">{c.memberName}</p>
+                          {c.note && <p className="text-xs text-slate-500 dark:text-slate-400">{c.note}</p>}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {c.branch || '—'}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {tCount.toLocaleString('en-US')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {oCount.toLocaleString('en-US')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-[#1B2A4A] dark:text-slate-100">
+                          {c.coins.toLocaleString('en-US')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-[#15803D] dark:text-emerald-400">
+                          {formatNumber(c.totalAmount)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
                           <span className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -258,17 +282,17 @@ export const CoinsView: React.FC<Props> = ({
                             <button
                               type="button"
                               disabled={!isDayOpen}
-                              onClick={() => setConfirmDeleteId(c.id)}
+                              onClick={() => setDeleteTarget(c)}
                               className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 disabled:opacity-30 cursor-pointer"
                               aria-label="Delete coin entry"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -292,7 +316,7 @@ export const CoinsView: React.FC<Props> = ({
                   <div className="min-w-0">
                     <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{m.member}</p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                      {m.coins.toLocaleString('en-US')} coins
+                      {m.coins.toLocaleString('en-US')} count
                     </p>
                   </div>
                   <span className="font-mono font-semibold text-[#1B2A4A] dark:text-slate-100 tabular-nums shrink-0">
@@ -305,89 +329,136 @@ export const CoinsView: React.FC<Props> = ({
         </section>
       </div>
 
-      {/* Centered Add / Edit Coins Modal */}
+      {/* Centered Add / Edit Coins Modal — matches uploaded example */}
       <EntryModal
         open={modalOpen}
-        title={editingId ? 'Edit Member Coins' : 'Log Member Coins'}
-        subtitle="New member names are automatically saved once (duplicates blocked)."
-        maxWidthClass="max-w-lg"
+        title={editingId ? 'Edit Coin Entry' : 'Add Coin Count'}
+        maxWidthClass="max-w-md"
         onClose={closeModal}
       >
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Member Name
-              </label>
-              <input
-                type="text"
-                autoFocus
-                list="flybook-saved-members"
-                value={memberName}
-                maxLength={FIELD_LIMITS.MEMBER_NAME_MAX}
-                onChange={(e) => setMemberName(e.target.value)}
-                placeholder="e.g., Ahmed (auto-saved)"
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
-              />
-              <datalist id="flybook-saved-members">
-                {members.map((m) => (
-                  <option key={m.id} value={m.name} />
-                ))}
-              </datalist>
-            </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Member name
+            </label>
+            <input
+              type="text"
+              autoFocus
+              list="flybook-saved-members"
+              value={memberName}
+              maxLength={FIELD_LIMITS.MEMBER_NAME_MAX}
+              onChange={(e) => setMemberName(e.target.value)}
+              placeholder="Type member name..."
+              required
+              className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
+            />
+            <datalist id="flybook-saved-members">
+              {members.map((m) => (
+                <option key={m.id} value={m.name} />
+              ))}
+            </datalist>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Branch
+            </label>
+            <select
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600"
+            >
+              <option value="">Select branch...</option>
+              {BRANCH_NAMES.map((bName) => (
+                <option key={bName} value={bName}>
+                  {bName}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Coins Count
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-0.5">
+                Today payment count
               </label>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 mb-1.5">(number, not cash)</p>
               <input
                 type="number"
-                step="0.01"
+                step="1"
                 min="0"
-                inputMode="decimal"
-                value={coinCount}
-                onChange={(e) => setCoinCount(e.target.value)}
+                inputMode="numeric"
+                value={todayCount}
+                onChange={(e) => setTodayCount(e.target.value)}
                 placeholder="0"
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Value per Coin ({currency})
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-0.5">
+                Old payment count
               </label>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 mb-1.5">(number, not cash)</p>
               <input
                 type="number"
-                step="0.01"
+                step="1"
                 min="0"
-                inputMode="decimal"
-                value={valuePerCoin}
-                onChange={(e) => setValuePerCoin(e.target.value)}
-                required
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Note (Optional)
-              </label>
-              <input
-                type="text"
-                value={note}
-                maxLength={FIELD_LIMITS.COIN_NOTE_MAX}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Shift or reason"
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                inputMode="numeric"
+                value={oldCount}
+                onChange={(e) => setOldCount(e.target.value)}
+                placeholder="0"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
           </div>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Calculated total:{' '}
-            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-              {formatMoney(liveTotal, currency)}
-            </span>
-          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-0.5">
+                Total payment count
+              </label>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 mb-1.5">(auto)</p>
+              <input
+                type="text"
+                readOnly
+                value={hasCountInput ? String(autoTotalCount) : 'Auto'}
+                className="w-full min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3 text-sm font-mono tabular-nums text-slate-600 dark:text-slate-300 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-0.5">
+                Coin cash
+              </label>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 mb-1.5 truncate">
+                ({currency} — any amount, e.g. 0.25 ... 100)
+              </p>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                value={coinCash}
+                onChange={(e) => setCoinCash(e.target.value)}
+                placeholder="0.25"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-0.5">
+              Notes
+            </label>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 mb-1.5">(optional)</p>
+            <textarea
+              rows={3}
+              value={note}
+              maxLength={FIELD_LIMITS.COIN_NOTE_MAX}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Any notes..."
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
+            />
+          </div>
 
           {error && <p className="text-xs text-[#B91C1C] dark:text-red-400">{error}</p>}
           {feedback && (
@@ -415,6 +486,19 @@ export const CoinsView: React.FC<Props> = ({
           </div>
         </form>
       </EntryModal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title="Delete Coin Entry"
+        itemLabel={
+          deleteTarget
+            ? `${deleteTarget.memberName} (${formatMoney(deleteTarget.totalAmount, currency)})`
+            : undefined
+        }
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 };

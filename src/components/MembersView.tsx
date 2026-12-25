@@ -4,6 +4,7 @@ import { FIELD_LIMITS, type CoinEntry, type CurrencyCode, type MemberEntry } fro
 import { formatMoney, formatNumber } from '../lib/dateUtils';
 import { createMemberUnique, deleteMember, updateMemberDetails } from '../lib/flybookService';
 import { EntryModal } from './EntryModal';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface Props {
   uid: string;
@@ -29,7 +30,8 @@ export const MembersView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MemberEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const coinStatsByMember = useMemo(() => {
     const map = new Map<string, { coins: number; amount: number; entries: number }>();
@@ -126,13 +128,18 @@ export const MembersView: React.FC<Props> = ({
     setModalOpen(true);
   };
 
-  const handleDelete = async (id: string) => {
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await deleteMember(uid, id, dualDbEnabled);
-      setConfirmDeleteId(null);
-      if (editingMember?.id === id) closeModal();
+      await deleteMember(uid, deleteTarget.id, dualDbEnabled);
+      if (editingMember?.id === deleteTarget.id) closeModal();
+      setDeleteTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete member.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -221,43 +228,24 @@ export const MembersView: React.FC<Props> = ({
                         {formatNumber(st.amount)}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {confirmDeleteId === m.id ? (
-                          <span className="inline-flex items-center gap-2 text-xs">
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(m.id)}
-                              className="font-medium text-[#B91C1C] dark:text-red-400"
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-slate-500"
-                            >
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => startEdit(m)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white cursor-pointer"
-                              aria-label="Edit member"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(m.id)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 cursor-pointer"
-                              aria-label="Delete member"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => startEdit(m)}
+                            className="p-2 rounded-md text-slate-500 hover:text-[#1B2A4A] dark:hover:text-white cursor-pointer"
+                            aria-label="Edit member"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(m)}
+                            className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 cursor-pointer"
+                            aria-label="Delete member"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </span>
                       </td>
                     </tr>
                   );
@@ -358,6 +346,15 @@ export const MembersView: React.FC<Props> = ({
           </div>
         </form>
       </EntryModal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title="Delete Member"
+        itemLabel={deleteTarget?.name}
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 };

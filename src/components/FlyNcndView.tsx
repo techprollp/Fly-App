@@ -45,7 +45,7 @@ export const FlyNcndView: React.FC<Props> = ({
   settlements,
   onOpenDayPage,
 }) => {
-  const [filter, setFilter] = useState<'pending' | 'received' | 'all'>('pending');
+  const [filter, setFilter] = useState<'received' | 'pending' | 'all'>('received');
   const [search, setSearch] = useState('');
   const [activeBill, setActiveBill] = useState<NcndRow | null>(null);
   const [recvAmount, setRecvAmount] = useState('');
@@ -57,7 +57,7 @@ export const FlyNcndView: React.FC<Props> = ({
 
   // Add Fly NCND Bill modal state
   const [addOpen, setAddOpen] = useState(false);
-  const [billType, setBillType] = useState<BillType>('credit');
+  const [billType, setBillType] = useState<BillType>('debit');
   const [billDate, setBillDate] = useState(selectedDate);
   const [billTime, setBillTime] = useState(getCurrentTimeHM());
   const [billTitle, setBillTitle] = useState('');
@@ -104,6 +104,8 @@ export const FlyNcndView: React.FC<Props> = ({
       if (!q) return true;
       return (
         r.bill.title.toLowerCase().includes(q) ||
+        (r.bill.memberName || '').toLowerCase().includes(q) ||
+        (r.bill.category || '').toLowerCase().includes(q) ||
         r.bill.reference.toLowerCase().includes(q) ||
         r.bill.date.includes(q) ||
         (r.settlement?.note ?? '').toLowerCase().includes(q)
@@ -112,7 +114,7 @@ export const FlyNcndView: React.FC<Props> = ({
   }, [rows, filter, search]);
 
   const openAddModal = () => {
-    setBillType('credit');
+    setBillType('debit');
     setBillDate(selectedDate);
     setBillTime(getCurrentTimeHM());
     setBillTitle('');
@@ -132,6 +134,10 @@ export const FlyNcndView: React.FC<Props> = ({
     const amt = Number(billAmount);
     if (!billTitle.trim()) {
       setAddError('Enter particulars / title for this Fly NCND bill.');
+      return;
+    }
+    if (!billRef.trim()) {
+      setAddError('Enter the AWB number for this Fly NCND bill.');
       return;
     }
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -195,7 +201,11 @@ export const FlyNcndView: React.FC<Props> = ({
         },
         dualDbEnabled
       );
-      setFeedback(`Payment updated for ${activeBill.bill.title}.`);
+      setFeedback(
+        amt >= activeBill.bill.amount
+          ? `Cash received for ${activeBill.bill.title} — removed from Pending (now in Received & All).`
+          : `Payment updated for ${activeBill.bill.title}.`
+      );
       setActiveBill(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save cash received.');
@@ -220,7 +230,7 @@ export const FlyNcndView: React.FC<Props> = ({
         },
         dualDbEnabled
       );
-      setFeedback(`Marked ${row.bill.title} as cash received.`);
+      setFeedback(`Marked ${row.bill.title} as received — removed from Pending (now in Received & All).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to mark received.');
     } finally {
@@ -273,17 +283,6 @@ export const FlyNcndView: React.FC<Props> = ({
           <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 self-start">
             <button
               type="button"
-              onClick={() => setFilter('pending')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                filter === 'pending'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Pending ({totals.pendingCount})
-            </button>
-            <button
-              type="button"
               onClick={() => setFilter('received')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 filter === 'received'
@@ -292,6 +291,17 @@ export const FlyNcndView: React.FC<Props> = ({
               }`}
             >
               Received ({totals.receivedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('pending')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                filter === 'pending'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Pending ({totals.pendingCount})
             </button>
             <button
               type="button"
@@ -350,19 +360,32 @@ export const FlyNcndView: React.FC<Props> = ({
                 No {filter === 'all' ? '' : filter} Fly NCND bills found.
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Click &ldquo;Add Fly NCND&rdquo; here or save a Daily Bill with category &ldquo;Fly NCND&rdquo;.
+                {filter === 'received' && totals.pendingCount > 0
+                  ? `${totals.pendingCount} pending Fly NCND bill(s) waiting for cash — view them in Pending or All.`
+                  : 'Add a Fly NCND debit bill here or in Daily Bills (appears in Pending & All).'}
               </p>
             </div>
-            {isDayOpen && (
-              <button
-                type="button"
-                onClick={openAddModal}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-                Add Fly NCND
-              </button>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {filter === 'received' && totals.pendingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilter('pending')}
+                  className="inline-flex items-center justify-center min-h-[40px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  View Pending ({totals.pendingCount})
+                </button>
+              )}
+              {isDayOpen && (
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Fly NCND
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -372,6 +395,7 @@ export const FlyNcndView: React.FC<Props> = ({
                 <thead>
                   <tr className="bg-[#1B2A4A] text-white text-xs font-semibold">
                     <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">AWB No.</th>
                     <th className="py-3 px-4">Bill Particulars</th>
                     <th className="py-3 px-4 text-right">Bill Amt ({currency})</th>
                     <th className="py-3 px-4 text-right">Cash Received</th>
@@ -386,11 +410,15 @@ export const FlyNcndView: React.FC<Props> = ({
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {row.bill.date}
                       </td>
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-[#1B2A4A] dark:text-sky-300 whitespace-nowrap">
+                        {row.bill.reference || '—'}
+                      </td>
                       <td className="py-3 px-4">
                         <p className="font-medium text-slate-900 dark:text-slate-100">{row.bill.title}</p>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          {row.bill.reference || row.bill.category}
-                          {row.settlement?.note ? ` · ${row.settlement.note}` : ''}
+                          {[row.bill.memberName, row.bill.category, row.settlement?.note]
+                            .filter(Boolean)
+                            .join(' · ') || '—'}
                         </p>
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
@@ -453,7 +481,14 @@ export const FlyNcndView: React.FC<Props> = ({
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         {row.bill.date} · {row.status === 'received' ? 'Received' : row.status === 'partial' ? 'Partial' : 'Pending'}
+                        {row.bill.memberName ? ` · ${row.bill.memberName}` : ''}
+                        {row.bill.category ? ` · ${row.bill.category}` : ''}
                       </p>
+                      {row.bill.reference && (
+                        <p className="text-xs font-mono font-semibold text-[#1B2A4A] dark:text-sky-300 mt-0.5">
+                          AWB: {row.bill.reference}
+                        </p>
+                      )}
                     </div>
                     <p className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 shrink-0">
                       {formatNumber(row.bill.amount)}
@@ -581,15 +616,16 @@ export const FlyNcndView: React.FC<Props> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                Reference (Optional)
+                AWB Number <span className="text-[#B91C1C]">*</span>
               </label>
               <input
                 type="text"
                 value={billRef}
                 maxLength={FIELD_LIMITS.REFERENCE_MAX}
                 onChange={(e) => setBillRef(e.target.value)}
-                placeholder="NCND-102"
-                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
+                placeholder="e.g. 5181116"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
             <div className="sm:col-span-2">
@@ -639,13 +675,21 @@ export const FlyNcndView: React.FC<Props> = ({
         open={Boolean(activeBill)}
         title="Cash Received — Fly NCND"
         subtitle={
-          activeBill ? `${activeBill.bill.title} · Bill ${formatMoney(activeBill.bill.amount, currency)}` : undefined
+          activeBill
+            ? `${activeBill.bill.title} · Bill ${formatMoney(activeBill.bill.amount, currency)}`
+            : undefined
         }
         maxWidthClass="max-w-md"
         onClose={() => setActiveBill(null)}
       >
         {activeBill && (
           <form onSubmit={handleSavePayment} className="p-5 space-y-4">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">AWB Number</span>
+              <span className="font-mono text-sm font-semibold text-[#1B2A4A] dark:text-sky-300">
+                {activeBill.bill.reference || 'Not entered'}
+              </span>
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                 Cash Received Amount ({currency})

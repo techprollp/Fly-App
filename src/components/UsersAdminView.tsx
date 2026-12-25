@@ -18,6 +18,7 @@ import {
   USERNAME_RE,
   usernameToEmail,
 } from '../lib/firebase';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface Props {
   currentUser: WorkspaceUser;
@@ -50,7 +51,8 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceUser | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const unsub = onSnapshot(
@@ -161,15 +163,20 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
     }
   };
 
-  const handleDeleteUser = async (uid: string) => {
+  const confirmDeleteUser = async () => {
+    if (!deleteTarget) return;
     setError(null);
     setFeedback(null);
+    setDeleting(true);
     try {
-      await deleteDoc(doc(db, 'workspaceUsers', uid));
-      setConfirmDeleteId(null);
+      await deleteDoc(doc(db, 'workspaceUsers', deleteTarget.uid));
+      setDeleteTarget(null);
       setFeedback('User workspace access removed.');
     } catch (err) {
       setError(mapAuthError(err));
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -315,47 +322,28 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
                         )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {confirmDeleteId === u.uid ? (
-                          <span className="inline-flex items-center gap-2 text-xs">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteUser(u.uid)}
-                              className="font-medium text-[#B91C1C] dark:text-red-400"
-                            >
-                              Remove Access
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-slate-500"
-                            >
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={isSelf}
-                              onClick={() => handleToggleActive(u)}
-                              className="p-2 rounded-md text-slate-500 hover:text-amber-700 disabled:opacity-30"
-                              title={u.active ? 'Disable account' : 'Enable account'}
-                              aria-label={u.active ? 'Disable account' : 'Enable account'}
-                            >
-                              {u.active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSelf}
-                              onClick={() => setConfirmDeleteId(u.uid)}
-                              className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 disabled:opacity-30"
-                              title="Remove access"
-                              aria-label="Remove access"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isSelf}
+                            onClick={() => handleToggleActive(u)}
+                            className="p-2 rounded-md text-slate-500 hover:text-amber-700 disabled:opacity-30 cursor-pointer"
+                            title={u.active ? 'Disable account' : 'Enable account'}
+                            aria-label={u.active ? 'Disable account' : 'Enable account'}
+                          >
+                            {u.active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSelf}
+                            onClick={() => setDeleteTarget(u)}
+                            className="p-2 rounded-md text-slate-500 hover:text-[#B91C1C] dark:hover:text-red-400 disabled:opacity-30 cursor-pointer"
+                            title="Remove access"
+                            aria-label="Remove access"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </span>
                       </td>
                     </tr>
                   );
@@ -365,6 +353,17 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
           </div>
         )}
       </section>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title="Remove User Access"
+        itemLabel={deleteTarget ? `${deleteTarget.displayName} (@${deleteTarget.username})` : undefined}
+        description="This user will immediately lose access to FlyBook across all devices."
+        confirmText="Remove Access"
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteUser}
+      />
     </div>
   );
 };

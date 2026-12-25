@@ -64,6 +64,7 @@ export interface BillInput {
   time: string;
   type: BillType;
   title: string;
+  memberName?: string;
   category: string;
   amount: number;
   reference: string;
@@ -73,9 +74,10 @@ export interface BillInput {
 export async function createBill(uid: string, input: BillInput, dualDb: boolean): Promise<string> {
   const amount = clampPositiveAmount(input.amount);
   const title = clampStr(input.title, FIELD_LIMITS.TITLE_MAX);
+  const memberName = clampStr(input.memberName ?? '', FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!isValidTimeHM(input.time)) throw new Error('Invalid time format.');
-  if (!title) throw new Error('Title is required.');
+  if (!title) throw new Error('Bill name is required.');
   if (amount <= 0) throw new Error('Amount must be greater than zero.');
 
   const payload = {
@@ -84,6 +86,7 @@ export async function createBill(uid: string, input: BillInput, dualDb: boolean)
     time: input.time,
     type: input.type,
     title,
+    memberName,
     category: clampStr(input.category, FIELD_LIMITS.CATEGORY_MAX),
     amount,
     reference: clampStr(input.reference, FIELD_LIMITS.REFERENCE_MAX),
@@ -91,24 +94,44 @@ export async function createBill(uid: string, input: BillInput, dualDb: boolean)
   };
 
   try {
-    const ref = await addDoc(collection(db, 'wsBills'), {
+    const billRef = doc(collection(db, 'wsBills'));
+    const batch = writeBatch(db);
+    batch.set(billRef, {
       ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    void mirrorPut(dualDb, 'bills', ref.id, { id: ref.id, ...payload }, 'create');
-    return ref.id;
+    if (memberName) {
+      const memberId = memberIdFromName(memberName);
+      const memberRef = doc(db, 'wsMembers', memberId);
+      const memberSnap = await getDoc(memberRef);
+      if (!memberSnap.exists()) {
+        batch.set(memberRef, {
+          ownerId: uid,
+          name: memberName,
+          nameLower: memberName.toLowerCase(),
+          phone: '',
+          note: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+    void mirrorPut(dualDb, 'bills', billRef.id, { id: billRef.id, ...payload }, 'create');
+    return billRef.id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'wsBills');
   }
 }
 
-export async function updateBill(_uid: string, id: string, input: BillInput, dualDb: boolean): Promise<void> {
+export async function updateBill(uid: string, id: string, input: BillInput, dualDb: boolean): Promise<void> {
   const amount = clampPositiveAmount(input.amount);
   const title = clampStr(input.title, FIELD_LIMITS.TITLE_MAX);
+  const memberName = clampStr(input.memberName ?? '', FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!isValidTimeHM(input.time)) throw new Error('Invalid time format.');
-  if (!title) throw new Error('Title is required.');
+  if (!title) throw new Error('Bill name is required.');
   if (amount <= 0) throw new Error('Amount must be greater than zero.');
 
   const payload = {
@@ -116,6 +139,7 @@ export async function updateBill(_uid: string, id: string, input: BillInput, dua
     time: input.time,
     type: input.type,
     title,
+    memberName,
     category: clampStr(input.category, FIELD_LIMITS.CATEGORY_MAX),
     amount,
     reference: clampStr(input.reference, FIELD_LIMITS.REFERENCE_MAX),
@@ -123,10 +147,28 @@ export async function updateBill(_uid: string, id: string, input: BillInput, dua
   };
 
   try {
-    await updateDoc(doc(db, 'wsBills', id), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'wsBills', id), {
       ...payload,
       updatedAt: serverTimestamp(),
     });
+    if (memberName) {
+      const memberId = memberIdFromName(memberName);
+      const memberRef = doc(db, 'wsMembers', memberId);
+      const memberSnap = await getDoc(memberRef);
+      if (!memberSnap.exists()) {
+        batch.set(memberRef, {
+          ownerId: uid,
+          name: memberName,
+          nameLower: memberName.toLowerCase(),
+          phone: '',
+          note: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
     void mirrorPut(dualDb, 'bills', id, { id, ...payload }, 'update');
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `wsBills/${id}`);
@@ -272,8 +314,12 @@ export async function saveNcndSettlement(
 export interface CoinInput {
   date: string;
   memberName: string;
+  branch?: string;
+  todayCount?: number;
+  oldCount?: number;
   coins: number;
   valuePerCoin: number;
+  totalAmountOverride?: number;
   note: string;
 }
 
@@ -282,9 +328,15 @@ export async function createCoin(uid: string, input: CoinInput, dualDb: boolean)
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!memberName) throw new Error('Member name is required.');
 
+  const branch = clampStr(input.branch ?? '', FIELD_LIMITS.CATEGORY_MAX);
+  const todayCount = clampNonNegNumber(input.todayCount ?? 0, FIELD_LIMITS.COINS_MAX);
+  const oldCount = clampNonNegNumber(input.oldCount ?? 0, FIELD_LIMITS.COINS_MAX);
   const coins = clampNonNegNumber(input.coins, FIELD_LIMITS.COINS_MAX);
   const valuePerCoin = clampNonNegNumber(input.valuePerCoin, FIELD_LIMITS.VALUE_PER_COIN_MAX);
-  const totalAmount = Math.round(coins * valuePerCoin * 100) / 100;
+  const totalAmount =
+    input.totalAmountOverride !== undefined
+      ? Math.round(clampNonNegNumber(input.totalAmountOverride, FIELD_LIMITS.AMOUNT_MAX) * 100) / 100
+      : Math.round(coins * valuePerCoin * 100) / 100;
   const memberId = memberIdFromName(memberName);
   const coinRef = doc(collection(db, 'wsCoins'));
   const memberRef = doc(db, 'wsMembers', memberId);
@@ -293,6 +345,9 @@ export async function createCoin(uid: string, input: CoinInput, dualDb: boolean)
     ownerId: uid,
     date: input.date,
     memberName,
+    branch,
+    todayCount,
+    oldCount,
     coins,
     valuePerCoin,
     totalAmount,
@@ -331,15 +386,24 @@ export async function updateCoin(uid: string, id: string, input: CoinInput, dual
   if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
   if (!memberName) throw new Error('Member name is required.');
 
+  const branch = clampStr(input.branch ?? '', FIELD_LIMITS.CATEGORY_MAX);
+  const todayCount = clampNonNegNumber(input.todayCount ?? 0, FIELD_LIMITS.COINS_MAX);
+  const oldCount = clampNonNegNumber(input.oldCount ?? 0, FIELD_LIMITS.COINS_MAX);
   const coins = clampNonNegNumber(input.coins, FIELD_LIMITS.COINS_MAX);
   const valuePerCoin = clampNonNegNumber(input.valuePerCoin, FIELD_LIMITS.VALUE_PER_COIN_MAX);
-  const totalAmount = Math.round(coins * valuePerCoin * 100) / 100;
+  const totalAmount =
+    input.totalAmountOverride !== undefined
+      ? Math.round(clampNonNegNumber(input.totalAmountOverride, FIELD_LIMITS.AMOUNT_MAX) * 100) / 100
+      : Math.round(coins * valuePerCoin * 100) / 100;
   const memberId = memberIdFromName(memberName);
   const memberRef = doc(db, 'wsMembers', memberId);
 
   const payload = {
     date: input.date,
     memberName,
+    branch,
+    todayCount,
+    oldCount,
     coins,
     valuePerCoin,
     totalAmount,
