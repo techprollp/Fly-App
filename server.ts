@@ -731,6 +731,27 @@ app.post('/api/mysql/pull', requireAuth, async (req: Request, res: Response) => 
   }
 });
 
+// Ensure /api/* routes always return structured JSON (never empty body or HTML)
+app.all('/api/*', (_req: Request, res: Response) => {
+  res.status(404).json({ ok: false, error: 'API endpoint not found.' });
+});
+
+app.use('/api', (err: { status?: number; type?: string; message?: string }, _req: Request, res: Response, _next: NextFunction) => {
+  if (err?.type === 'entity.too.large') {
+    res.status(413).json({
+      ok: false,
+      error: 'Sync payload is too large for a single request (max 15 MB). Export an SQL file instead.',
+    });
+    return;
+  }
+  if (err?.type === 'entity.parse.failed') {
+    res.status(400).json({ ok: false, error: 'Invalid JSON request payload.' });
+    return;
+  }
+  const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+  res.status(status).json({ ok: false, error: err?.message || 'Unexpected server error.' });
+});
+
 // Mount Vite dev server in development; serve built static assets in production
 async function start() {
   if (!IS_PROD) {

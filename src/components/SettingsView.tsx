@@ -127,9 +127,14 @@ export const SettingsView: React.FC<Props> = ({
   useEffect(() => {
     fetchMysqlStatus()
       .then((status) => {
-        if (status.ok && status.serverEnvConfigured) {
-          setMysqlServerEnv(true);
-          onChangeMysqlConnected(true);
+        if (status.ok) {
+          if (status.serverEnvConfigured) {
+            setMysqlServerEnv(true);
+            onChangeMysqlConnected(true);
+          }
+          setMysqlError(null);
+        } else if (status.apiAvailable === false && status.error) {
+          setMysqlError(status.error);
         }
       })
       .catch(() => {

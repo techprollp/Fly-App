@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -549,6 +550,102 @@ export async function deleteNoteTask(_uid: string, id: string, dualDb: boolean):
 }
 
 // ---------- Cash Denomination (AED) ----------
+export type DenomSaveScope = 'all' | 'notes' | 'coins';
+export type DenomSaveMode = 'replace' | 'add';
+
+const NOTE_KEYS: Array<keyof DenomCounts> = ['d1000', 'd500', 'd200', 'd100', 'd50', 'd20', 'd10', 'd5'];
+const COIN_KEYS: Array<keyof DenomCounts> = ['d1', 'd050', 'd025'];
+
+function normalizeDenomCounts(raw?: Partial<DenomCounts> | null): DenomCounts {
+  return {
+    d1000: clampNonNegInt(raw?.d1000 ?? 0),
+    d500: clampNonNegInt(raw?.d500 ?? 0),
+    d200: clampNonNegInt(raw?.d200 ?? 0),
+    d100: clampNonNegInt(raw?.d100 ?? 0),
+    d50: clampNonNegInt(raw?.d50 ?? 0),
+    d20: clampNonNegInt(raw?.d20 ?? 0),
+    d10: clampNonNegInt(raw?.d10 ?? 0),
+    d5: clampNonNegInt(raw?.d5 ?? 0),
+    d1: clampNonNegInt(raw?.d1 ?? 0),
+    d050: clampNonNegInt(raw?.d050 ?? 0),
+    d025: clampNonNegInt(raw?.d025 ?? 0),
+  };
+}
+
+export async function saveDenominationSection(
+  uid: string,
+  dateKey: string,
+  scope: DenomSaveScope,
+  mode: DenomSaveMode,
+  rawCounts: Partial<DenomCounts>,
+  note: string | undefined,
+  dualDb: boolean
+): Promise<DenomCounts> {
+  if (!isValidDateKey(dateKey)) throw new Error('Invalid date format.');
+  const targetKeys =
+    scope === 'notes' ? NOTE_KEYS : scope === 'coins' ? COIN_KEYS : [...NOTE_KEYS, ...COIN_KEYS];
+  const ref = doc(db, 'wsDenominations', dateKey);
+
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const exists = snap.exists();
+      const existingData = exists ? (snap.data() as { counts?: Partial<DenomCounts>; note?: string }) : null;
+      const merged = normalizeDenomCounts(existingData?.counts);
+
+      for (const key of targetKeys) {
+        const incomingVal = clampNonNegInt(rawCounts[key] ?? 0);
+        const nextVal = mode === 'add' ? merged[key] + incomingVal : incomingVal;
+        merged[key] = Math.min(nextVal, FIELD_LIMITS.DENOM_COUNT_MAX);
+      }
+
+      const totalAmount = calcDenomTotal(merged);
+      const cleanNote =
+        note !== undefined
+          ? clampStr(note, FIELD_LIMITS.DENOM_NOTE_MAX)
+          : clampStr(existingData?.note ?? '', FIELD_LIMITS.DENOM_NOTE_MAX);
+
+      if (exists) {
+        tx.update(ref, {
+          counts: merged,
+          totalAmount,
+          note: cleanNote,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(ref, {
+          ownerId: uid,
+          date: dateKey,
+          counts: merged,
+          totalAmount,
+          note: cleanNote,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return { merged, totalAmount, cleanNote };
+    });
+
+    void mirrorPut(
+      dualDb,
+      'denominations',
+      dateKey,
+      {
+        id: dateKey,
+        ownerId: uid,
+        date: dateKey,
+        counts: result.merged,
+        totalAmount: result.totalAmount,
+        note: result.cleanNote,
+      },
+      'update'
+    );
+    return result.merged;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `wsDenominations/${dateKey}`);
+  }
+}
+
 export async function saveDenomination(
   uid: string,
   dateKey: string,
@@ -556,54 +653,7 @@ export async function saveDenomination(
   note: string,
   dualDb: boolean
 ): Promise<void> {
-  if (!isValidDateKey(dateKey)) throw new Error('Invalid date format.');
-  const counts: DenomCounts = {
-    d1000: clampNonNegInt(rawCounts.d1000),
-    d500: clampNonNegInt(rawCounts.d500),
-    d200: clampNonNegInt(rawCounts.d200),
-    d100: clampNonNegInt(rawCounts.d100),
-    d50: clampNonNegInt(rawCounts.d50),
-    d20: clampNonNegInt(rawCounts.d20),
-    d10: clampNonNegInt(rawCounts.d10),
-    d5: clampNonNegInt(rawCounts.d5),
-    d1: clampNonNegInt(rawCounts.d1),
-    d050: clampNonNegInt(rawCounts.d050),
-    d025: clampNonNegInt(rawCounts.d025),
-  };
-  const totalAmount = calcDenomTotal(counts);
-  const cleanNote = clampStr(note, FIELD_LIMITS.DENOM_NOTE_MAX);
-  const ref = doc(db, 'wsDenominations', dateKey);
-
-  try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      await updateDoc(ref, {
-        counts,
-        totalAmount,
-        note: cleanNote,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        ownerId: uid,
-        date: dateKey,
-        counts,
-        totalAmount,
-        note: cleanNote,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    void mirrorPut(
-      dualDb,
-      'denominations',
-      dateKey,
-      { id: dateKey, ownerId: uid, date: dateKey, counts, totalAmount, note: cleanNote },
-      'update'
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `wsDenominations/${dateKey}`);
-  }
+  await saveDenominationSection(uid, dateKey, 'all', 'replace', rawCounts, note, dualDb);
 }
 
 // ---------- Day Open / Close ----------

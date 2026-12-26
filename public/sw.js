@@ -1,4 +1,4 @@
-const CACHE_NAME = 'flybook-shell-v2';
+const CACHE_NAME = 'flybook-shell-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -31,10 +31,21 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  // Always bypass external origins, API routes, SSE streams, and the service worker itself
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/api' || url.pathname === '/sw.js') return;
 
+  // Always bypass external origins, API routes, Vite dev modules, and the SW itself
+  if (url.origin !== self.location.origin) return;
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/api' ||
+    url.pathname === '/sw.js' ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/')
+  ) {
+    return;
+  }
+
+  // Network-first for HTML navigations so fresh builds load immediately
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -50,6 +61,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-first for scripts, stylesheets, and JSON so code updates are never trapped in cache
+  const isCodeAsset = /\.(js|mjs|css|json|webmanifest)$/i.test(url.pathname) || url.search.length > 0;
+  if (isCodeAsset) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Cache-first only for static images/icons
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
@@ -63,4 +92,3 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
-
