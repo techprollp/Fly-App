@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  setPersistence,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
@@ -345,7 +348,7 @@ function FlyBookApp() {
     clearWorkspaceState();
   }, [clearWorkspaceState]);
 
-  const handleLogin = async (rawUsername: string, password: string) => {
+  const handleLogin = async (rawUsername: string, password: string, remember = true) => {
     setAuthError(null);
     const username = normalizeUsername(rawUsername);
     if (!USERNAME_RE.test(username)) {
@@ -353,6 +356,10 @@ function FlyBookApp() {
       return;
     }
     try {
+      await setPersistence(
+        auth,
+        remember ? browserLocalPersistence : browserSessionPersistence
+      );
       const cred = await signInWithEmailAndPassword(auth, usernameToEmail(username), password);
       // If first-run setup wasn't finished yet and user signed in to pre-created admin Auth account, claim bootstrap
       const bootSnap = await getDoc(doc(db, 'workspaceMeta', 'bootstrap'));
