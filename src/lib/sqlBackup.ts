@@ -3,6 +3,7 @@ import {
   CURRENCIES,
   FIELD_LIMITS,
   calcDenomTotal,
+  isFlyNcndBill,
   memberIdFromName,
   type BillEntry,
   type BillType,
@@ -39,12 +40,26 @@ function sanitizeId(raw: string, fallbackPrefix: string, index: number): string 
   return `${fallbackPrefix}_${Date.now().toString(36)}_${index}`;
 }
 
+function sanitizeDbName(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_]/g, '_')
+    .slice(0, 64);
+}
+
 function sqlVal(v: string | number | boolean | null | undefined): string {
   if (v === null || v === undefined) return 'NULL';
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '0';
   const safe = String(v).replace(/\r/g, '').replace(/'/g, "''");
   return `'${safe}'`;
+}
+
+export interface MysqlExportOptions {
+  enabled: boolean;
+  dbName: string;
+  host?: string;
+  user?: string;
 }
 
 export interface SqlBackupData {
@@ -59,11 +74,22 @@ export interface SqlBackupData {
   dualDbEnabled: boolean;
 }
 
-export function buildSqlDump(data: SqlBackupData): string {
+export function buildSqlDump(data: SqlBackupData, mysqlOpts?: MysqlExportOptions): string {
+  const targetDb = mysqlOpts?.enabled ? sanitizeDbName(mysqlOpts.dbName) : '';
   const lines: string[] = [
     '-- FlyBook SQL Database Backup',
     `-- Generated: ${new Date().toISOString()}`,
-    '-- Compatible with SQLite / PostgreSQL and FlyBook SQL Restore',
+    '-- Compatible with SQLite / PostgreSQL / MySQL and FlyBook SQL Restore',
+  ];
+
+  if (targetDb) {
+    lines.push(`-- Target MySQL Database: ${targetDb}${mysqlOpts?.host ? ` (Host: ${mysqlOpts.host})` : ''}`);
+    lines.push('');
+    lines.push(`-- CREATE DATABASE IF NOT EXISTS \`${targetDb}\`;`);
+    lines.push(`-- USE \`${targetDb}\`;`);
+  }
+
+  lines.push(
     '',
     'BEGIN TRANSACTION;',
     '',
@@ -152,8 +178,8 @@ export function buildSqlDump(data: SqlBackupData): string {
     ');',
     '',
     `INSERT INTO settings (id, currency, dual_db_enabled) VALUES ('main', ${sqlVal(data.currency)}, ${sqlVal(data.dualDbEnabled)});`,
-    '',
-  ];
+    ''
+  );
 
   for (const b of data.bills) {
     lines.push(
@@ -215,15 +241,17 @@ function splitSqlStatements(sqlText: string): string[] {
   const stmts: string[] = [];
   let cur = '';
   let inSingle = false;
+  let inBacktick = false;
   let inLineComment = false;
   let inBlockComment = false;
 
-  for (let i = 0; i < sqlText.length; i++) {
+  const len = sqlText.length;
+  for (let i = 0; i < len; i++) {
     const ch = sqlText[i];
     const next = sqlText[i + 1];
 
     if (inLineComment) {
-      if (ch === '\n') inLineComment = false;
+      if (ch === '\n' || ch === '\r') inLineComment = false;
       continue;
     }
     if (inBlockComment) {
@@ -235,6 +263,12 @@ function splitSqlStatements(sqlText: string): string[] {
     }
     if (inSingle) {
       cur += ch;
+      // Handle MySQL backslash escapes (\', \\, \n, \r, etc.)
+      if (ch === '\\' && i + 1 < len) {
+        cur += sqlText[i + 1];
+        i++;
+        continue;
+      }
       if (ch === "'") {
         if (next === "'") {
           cur += next;
@@ -245,9 +279,26 @@ function splitSqlStatements(sqlText: string): string[] {
       }
       continue;
     }
+    if (inBacktick) {
+      cur += ch;
+      if (ch === '`') {
+        if (next === '`') {
+          cur += next;
+          i++;
+        } else {
+          inBacktick = false;
+        }
+      }
+      continue;
+    }
+
     if (ch === '-' && next === '-') {
       inLineComment = true;
       i++;
+      continue;
+    }
+    if (ch === '#') {
+      inLineComment = true;
       continue;
     }
     if (ch === '/' && next === '*') {
@@ -257,6 +308,11 @@ function splitSqlStatements(sqlText: string): string[] {
     }
     if (ch === "'") {
       inSingle = true;
+      cur += ch;
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
       cur += ch;
       continue;
     }
@@ -273,61 +329,166 @@ function splitSqlStatements(sqlText: string): string[] {
   return stmts;
 }
 
-function parseSqlValueList(raw: string): SqlScalar[] {
-  const vals: SqlScalar[] = [];
+function decodeMysqlEscape(next: string): string {
+  switch (next) {
+    case 'n':
+      return '\n';
+    case 'r':
+      return '\r';
+    case 't':
+      return '\t';
+    case 'b':
+      return '\b';
+    case '0':
+      return '';
+    case 'Z':
+      return '';
+    case "'":
+      return "'";
+    case '"':
+      return '"';
+    case '\\':
+      return '\\';
+    default:
+      return next;
+  }
+}
+
+/**
+ * Parses a MySQL/SQLite VALUES clause containing one OR MANY row tuples:
+ *   (a, 'b', 1), (c, 'd\'e', 2), ...
+ * Handles MySQL backslash escapes (\', \", \\, \r, \n, \t) and SQL '' escaping.
+ */
+function parseMultiRowValues(valuesClause: string): SqlScalar[][] {
+  const rows: SqlScalar[][] = [];
   let i = 0;
-  const n = raw.length;
+  const n = valuesClause.length;
 
   const skipWs = () => {
-    while (i < n && /\s/.test(raw[i])) i++;
+    while (i < n && /\s/.test(valuesClause[i])) i++;
   };
 
   while (i < n) {
     skipWs();
     if (i >= n) break;
+    if (valuesClause[i] !== '(') {
+      // Stop if trailing clauses like ON DUPLICATE KEY UPDATE ... appear
+      break;
+    }
+    i++; // consume '('
 
-    if (raw[i] === "'") {
-      i++;
-      let str = '';
-      while (i < n) {
-        if (raw[i] === "'") {
-          if (raw[i + 1] === "'") {
-            str += "'";
+    const row: SqlScalar[] = [];
+    while (i < n) {
+      skipWs();
+      if (i >= n) break;
+      if (valuesClause[i] === ')') {
+        i++;
+        break;
+      }
+
+      if (valuesClause[i] === "'") {
+        i++; // consume opening quote
+        let str = '';
+        while (i < n) {
+          const ch = valuesClause[i];
+          if (ch === '\\' && i + 1 < n) {
+            str += decodeMysqlEscape(valuesClause[i + 1]);
             i += 2;
-          } else {
-            i++;
-            break;
+            continue;
           }
-        } else {
-          str += raw[i];
+          if (ch === "'") {
+            if (valuesClause[i + 1] === "'") {
+              str += "'";
+              i += 2;
+            } else {
+              i++; // consume closing quote
+              break;
+            }
+          } else {
+            str += ch;
+            i++;
+          }
+        }
+        row.push(str);
+      } else {
+        let token = '';
+        while (i < n && valuesClause[i] !== ',' && valuesClause[i] !== ')') {
+          token += valuesClause[i];
           i++;
         }
+        const trimmed = token.trim();
+        const upper = trimmed.toUpperCase();
+        if (upper === 'NULL') {
+          row.push(null);
+        } else if (upper === 'TRUE') {
+          row.push(true);
+        } else if (upper === 'FALSE') {
+          row.push(false);
+        } else if (trimmed !== '') {
+          const num = Number(trimmed);
+          row.push(Number.isFinite(num) ? num : trimmed);
+        } else {
+          row.push(null);
+        }
       }
-      vals.push(str);
-    } else {
-      let token = '';
-      while (i < n && raw[i] !== ',') {
-        token += raw[i];
+
+      skipWs();
+      if (i < n && valuesClause[i] === ',') {
         i++;
-      }
-      const trimmed = token.trim();
-      const upper = trimmed.toUpperCase();
-      if (upper === 'NULL') {
-        vals.push(null);
-      } else if (upper === 'TRUE') {
-        vals.push(true);
-      } else if (upper === 'FALSE') {
-        vals.push(false);
-      } else {
-        const num = Number(trimmed);
-        vals.push(Number.isFinite(num) ? num : trimmed);
+      } else if (i < n && valuesClause[i] === ')') {
+        i++;
+        break;
       }
     }
 
+    if (row.length > 0) rows.push(row);
+
     skipWs();
-    if (i < n && raw[i] === ',') i++;
+    if (i < n && valuesClause[i] === ',') {
+      i++;
+    } else {
+      break;
+    }
   }
-  return vals;
+
+  return rows;
+}
+
+const asStr = (v: SqlScalar, fallback = ''): string => (v === null || v === undefined ? fallback : String(v));
+const asNum = (v: SqlScalar, fallback = 0): number => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const asBool = (v: SqlScalar, fallback = false): boolean => {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'string') return v.toLowerCase() === 'true' || v === '1';
+  return fallback;
+};
+
+function normalizeDateKey(raw: string): string {
+  const s = String(raw || '').trim();
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+  return match ? match[1] : '';
+}
+
+function normalizeTimeHM(raw: string): string {
+  const s = String(raw || '').trim();
+  const match = /^(\d{2}:\d{2})/.exec(s);
+  return match ? match[1] : '00:00';
+}
+
+function normalizeNewlines(raw: string): string {
+  return String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function extractAwbFromNote(note: string, title: string, category: string): string {
+  if (!isFlyNcndBill({ title, category })) return '';
+  const cleaned = note.trim();
+  // Pure digits AWB or AWB number token
+  const match = /\b(\d{5,14})\b/.exec(cleaned);
+  return match ? clampStr(match[1], FIELD_LIMITS.REFERENCE_MAX) : '';
 }
 
 export interface ParsedSqlRow {
@@ -345,7 +506,33 @@ export interface ParsedSqlDump {
   ncndSettlements: Record<string, SqlScalar>[];
   settings: Record<string, SqlScalar> | null;
   totalRows: number;
+  sourceFormat: 'flybook' | 'mysql' | 'mixed';
+  skippedDeleted: number;
+  rawFlyNcndEntries: number;
+  ignoredTables: Record<string, number>;
 }
+
+interface RawFlyNcndEntry {
+  entryDate: string;
+  awbNumber: string;
+  memberName: string;
+  amount: number;
+  notes: string;
+}
+
+const DENOM_KEYS: Array<{ mysql: string; fly: keyof DenomCounts }> = [
+  { mysql: 'n1000', fly: 'd1000' },
+  { mysql: 'n500', fly: 'd500' },
+  { mysql: 'n200', fly: 'd200' },
+  { mysql: 'n100', fly: 'd100' },
+  { mysql: 'n50', fly: 'd50' },
+  { mysql: 'n20', fly: 'd20' },
+  { mysql: 'n10', fly: 'd10' },
+  { mysql: 'n5', fly: 'd5' },
+  { mysql: 'c1', fly: 'd1' },
+  { mysql: 'c050', fly: 'd050' },
+  { mysql: 'c025', fly: 'd025' },
+];
 
 export function parseSqlDump(sqlText: string): ParsedSqlDump {
   const result: ParsedSqlDump = {
@@ -358,78 +545,359 @@ export function parseSqlDump(sqlText: string): ParsedSqlDump {
     ncndSettlements: [],
     settings: null,
     totalRows: 0,
+    sourceFormat: 'flybook',
+    skippedDeleted: 0,
+    rawFlyNcndEntries: 0,
+    ignoredTables: {},
   };
+
+  let sawFlybook = false;
+  let sawMysql = false;
+
+  const mysqlDenomByDate = new Map<
+    string,
+    {
+      counts: DenomCounts;
+      notes: string[];
+    }
+  >();
+  const flyNcndRaw: RawFlyNcndEntry[] = [];
 
   const statements = splitSqlStatements(sqlText);
   for (const stmt of statements) {
-    const match = /^INSERT\s+INTO\s+[`"]?([a-zA-Z0-9_]+)[`"]?\s*\(([^)]+)\)\s*VALUES\s*\(([\s\S]*)\)$/i.exec(
+    const match = /^INSERT\s+(?:IGNORE\s+)?INTO\s+(?:[`"][^`"]+[`"]\.)?[`"]?([a-zA-Z0-9_]+)[`"]?\s*\(([^)]+)\)\s*VALUES\s*([\s\S]+)$/i.exec(
       stmt
     );
     if (!match) continue;
 
     const table = match[1].toLowerCase();
     const cols = match[2].split(',').map((c) => c.trim().replace(/[`"]/g, '').toLowerCase());
-    const values = parseSqlValueList(match[3]);
-    if (cols.length !== values.length) continue;
+    const valueRows = parseMultiRowValues(match[3]);
+    if (valueRows.length === 0) continue;
 
-    const row: Record<string, SqlScalar> = {};
-    cols.forEach((col, idx) => {
-      row[col] = values[idx];
-    });
+    for (let rIdx = 0; rIdx < valueRows.length; rIdx++) {
+      const values = valueRows[rIdx];
+      if (cols.length !== values.length) continue;
 
-    switch (table) {
-      case 'bills':
-        result.bills.push(row);
-        result.totalRows++;
-        break;
-      case 'coins':
-        result.coins.push(row);
-        result.totalRows++;
-        break;
-      case 'members':
-        result.members.push(row);
-        result.totalRows++;
-        break;
-      case 'notes':
-        result.notes.push(row);
-        result.totalRows++;
-        break;
-      case 'denominations':
-        result.denominations.push(row);
-        result.totalRows++;
-        break;
-      case 'day_states':
-        result.dayStates.push(row);
-        result.totalRows++;
-        break;
-      case 'ncnd_settlements':
-        result.ncndSettlements.push(row);
-        result.totalRows++;
-        break;
-      case 'settings':
-        result.settings = row;
-        result.totalRows++;
-        break;
-      default:
-        break;
+      const row: Record<string, SqlScalar> = {};
+      cols.forEach((col, idx) => {
+        row[col] = values[idx];
+      });
+
+      switch (table) {
+        case 'bills':
+          sawFlybook = true;
+          result.bills.push(row);
+          result.totalRows++;
+          break;
+
+        case 'transactions': {
+          sawMysql = true;
+          if (asBool(row.is_deleted, false)) {
+            result.skippedDeleted++;
+            break;
+          }
+          const amount = asNum(row.amount);
+          const date = normalizeDateKey(asStr(row.transaction_date));
+          const title = asStr(row.bill_name).trim();
+          if (!date || !title || amount <= 0) break;
+
+          const category = asStr(row.branch).trim();
+          const note = normalizeNewlines(asStr(row.notes)).trim();
+          const reference = extractAwbFromNote(note, title, category);
+
+          result.bills.push({
+            id: `tx_${asStr(row.id, `${result.bills.length + 1}`)}`,
+            date,
+            time: normalizeTimeHM(asStr(row.transaction_time, '00:00')),
+            type: asStr(row.transaction_type, 'debit').toLowerCase() === 'credit' ? 'credit' : 'debit',
+            title,
+            member_name: asStr(row.member_name).trim(),
+            category,
+            amount,
+            reference,
+            note,
+            checked: asBool(row.is_ticked, false),
+          });
+          result.totalRows++;
+          break;
+        }
+
+        case 'coins':
+          sawFlybook = true;
+          result.coins.push(row);
+          result.totalRows++;
+          break;
+
+        case 'member_coins': {
+          sawMysql = true;
+          const date = normalizeDateKey(asStr(row.coin_date));
+          const memberName = asStr(row.member_name).trim();
+          if (!date || !memberName) break;
+
+          result.coins.push({
+            id: `mc_${asStr(row.id, `${result.coins.length + 1}`)}`,
+            date,
+            member_name: memberName,
+            branch: asStr(row.branch).trim(),
+            today_count: asNum(row.today_payment),
+            old_count: asNum(row.old_payment),
+            coins: asNum(row.total_payment),
+            value_per_coin: 0,
+            total_amount: asNum(row.coin_balance),
+            note: normalizeNewlines(asStr(row.notes)).trim(),
+          });
+          result.totalRows++;
+          break;
+        }
+
+        case 'members': {
+          const name = asStr(row.name).trim();
+          if (!name) break;
+          if ('notes' in row && !('note' in row)) {
+            sawMysql = true;
+          } else {
+            sawFlybook = true;
+          }
+          result.members.push({
+            id: row.id ?? null,
+            name,
+            name_lower: asStr(row.name_lower) || name.toLowerCase(),
+            phone: asStr(row.phone).trim(),
+            note: normalizeNewlines(asStr(row.note ?? row.notes)).trim(),
+          });
+          result.totalRows++;
+          break;
+        }
+
+        case 'notes':
+          sawFlybook = true;
+          result.notes.push(row);
+          result.totalRows++;
+          break;
+
+        case 'daily_notes': {
+          sawMysql = true;
+          const date = normalizeDateKey(asStr(row.note_date));
+          if (!date) break;
+          const title = asStr(row.title).trim() || 'Note';
+          result.notes.push({
+            id: `dn_${asStr(row.id, `${result.notes.length + 1}`)}`,
+            date,
+            title,
+            content: normalizeNewlines(asStr(row.content)).trim(),
+            is_task: false,
+            completed: false,
+            priority: 'medium',
+          });
+          result.totalRows++;
+          break;
+        }
+
+        case 'denominations':
+          sawFlybook = true;
+          result.denominations.push(row);
+          result.totalRows++;
+          break;
+
+        case 'daily_denomination': {
+          sawMysql = true;
+          const date = normalizeDateKey(asStr(row.denom_date));
+          if (!date) break;
+          const existing = mysqlDenomByDate.get(date) ?? {
+            counts: {
+              d1000: 0,
+              d500: 0,
+              d200: 0,
+              d100: 0,
+              d50: 0,
+              d20: 0,
+              d10: 0,
+              d5: 0,
+              d1: 0,
+              d050: 0,
+              d025: 0,
+            },
+            notes: [],
+          };
+          for (const key of DENOM_KEYS) {
+            existing.counts[key.fly] += clampNonNegInt(asNum(row[key.mysql]));
+          }
+          const c010 = asNum(row.c010);
+          const c005 = asNum(row.c005);
+          const noteParts: string[] = [];
+          const rowNote = normalizeNewlines(asStr(row.notes)).trim();
+          if (rowNote) noteParts.push(rowNote);
+          if (c010 > 0) noteParts.push(`0.10x${c010}`);
+          if (c005 > 0) noteParts.push(`0.05x${c005}`);
+          if (noteParts.length) existing.notes.push(noteParts.join(' '));
+          mysqlDenomByDate.set(date, existing);
+          break;
+        }
+
+        case 'day_states':
+          sawFlybook = true;
+          result.dayStates.push(row);
+          result.totalRows++;
+          break;
+
+        case 'day_status': {
+          sawMysql = true;
+          const date = normalizeDateKey(asStr(row.day_date));
+          if (!date) break;
+          result.dayStates.push({
+            date,
+            status: asBool(row.is_open, true) ? 'open' : 'closed',
+            note: normalizeNewlines(asStr(row.notes)).trim(),
+            updated_by: asStr(row.closed_by).trim() || asStr(row.opened_by).trim(),
+          });
+          result.totalRows++;
+          break;
+        }
+
+        case 'ncnd_settlements':
+          sawFlybook = true;
+          result.ncndSettlements.push(row);
+          result.totalRows++;
+          break;
+
+        case 'flyncnd_entries': {
+          sawMysql = true;
+          const entryDate = normalizeDateKey(asStr(row.entry_date));
+          const amount = asNum(row.amount);
+          if (!entryDate || amount <= 0) break;
+          flyNcndRaw.push({
+            entryDate,
+            awbNumber: asStr(row.awb_number).trim(),
+            memberName: asStr(row.member_name).trim(),
+            amount,
+            notes: normalizeNewlines(asStr(row.notes)).trim(),
+          });
+          break;
+        }
+
+        case 'settings':
+          sawFlybook = true;
+          result.settings = row;
+          result.totalRows++;
+          break;
+
+        default:
+          result.ignoredTables[table] = (result.ignoredTables[table] || 0) + 1;
+          break;
+      }
     }
   }
 
+  // Finalize merged MySQL daily denominations
+  for (const [date, entry] of mysqlDenomByDate.entries()) {
+    const totalAmount = calcDenomTotal(entry.counts);
+    result.denominations.push({
+      date,
+      ...entry.counts,
+      total_amount: totalAmount,
+      note: entry.notes.join(' | ').slice(0, FIELD_LIMITS.DENOM_NOTE_MAX),
+    });
+    result.totalRows++;
+  }
+
+  // Match MySQL flyncnd_entries to restored Fly NCND bills (only matched bills satisfy Firestore exists() rule)
+  result.rawFlyNcndEntries = flyNcndRaw.length;
+  if (flyNcndRaw.length > 0 && result.bills.length > 0) {
+    interface NcndBillRef {
+      id: string;
+      date: string;
+      memberLower: string;
+      amount: number;
+      reference: string;
+      note: string;
+      received: number;
+      lastDate: string;
+      notes: string[];
+    }
+    const ncndBills: NcndBillRef[] = result.bills
+      .filter((b) =>
+        isFlyNcndBill({
+          title: asStr(b.title),
+          category: asStr(b.category),
+        })
+      )
+      .map((b) => ({
+        id: asStr(b.id),
+        date: asStr(b.date),
+        memberLower: asStr(b.member_name).trim().toLowerCase().replace(/\s+/g, ' '),
+        amount: asNum(b.amount),
+        reference: asStr(b.reference).trim(),
+        note: asStr(b.note).trim(),
+        received: 0,
+        lastDate: asStr(b.date),
+        notes: [],
+      }));
+
+    const matchedIds = new Set<string>();
+    for (const entry of flyNcndRaw) {
+      const awb = entry.awbNumber;
+      const memberLower = entry.memberName.toLowerCase().replace(/\s+/g, ' ');
+
+      // Prefer AWB match (with amount/member tie-breaker)
+      let target: NcndBillRef | undefined;
+      if (awb) {
+        const awbMatches = ncndBills.filter(
+          (b) => b.reference === awb || b.note.includes(awb)
+        );
+        if (awbMatches.length > 0) {
+          target =
+            awbMatches.find(
+              (b) =>
+                b.received < b.amount - 0.01 &&
+                Math.abs(b.amount - entry.amount) < 0.01
+            ) ||
+            awbMatches.find((b) => b.received < b.amount - 0.01 && b.memberLower === memberLower) ||
+            awbMatches.find((b) => b.received < b.amount - 0.01) ||
+            awbMatches[0];
+        }
+      }
+
+      // Fallback: exact member + amount match on an unsettled NCND bill on/before entry date
+      if (!target && memberLower) {
+        target = ncndBills.find(
+          (b) =>
+            b.received < b.amount - 0.01 &&
+            b.memberLower === memberLower &&
+            Math.abs(b.amount - entry.amount) < 0.01 &&
+            b.date <= entry.entryDate
+        );
+      }
+
+      if (target) {
+        target.received = Math.round((target.received + entry.amount) * 100) / 100;
+        if (entry.entryDate > target.lastDate) target.lastDate = entry.entryDate;
+        const noteTag = [awb ? `AWB ${awb}` : '', entry.notes].filter(Boolean).join(' - ');
+        if (noteTag && !target.notes.includes(noteTag)) target.notes.push(noteTag);
+        matchedIds.add(target.id);
+      }
+    }
+
+    for (const b of ncndBills) {
+      if (!matchedIds.has(b.id) || b.received <= 0) continue;
+      const status = b.received >= b.amount - 0.01 ? 'received' : 'partial';
+      result.ncndSettlements.push({
+        bill_id: b.id,
+        bill_amount: b.amount,
+        cash_received: b.received,
+        received_date: b.lastDate,
+        status,
+        note: b.notes.join(' | ').slice(0, FIELD_LIMITS.NCND_NOTE_MAX),
+      });
+      result.totalRows++;
+    }
+  }
+
+  result.sourceFormat =
+    sawMysql && sawFlybook ? 'mixed' : sawMysql ? 'mysql' : 'flybook';
+
   return result;
 }
-
-const asStr = (v: SqlScalar, fallback = ''): string => (v === null || v === undefined ? fallback : String(v));
-const asNum = (v: SqlScalar, fallback = 0): number => {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
-const asBool = (v: SqlScalar, fallback = false): boolean => {
-  if (typeof v === 'boolean') return v;
-  if (typeof v === 'number') return v !== 0;
-  if (typeof v === 'string') return v.toLowerCase() === 'true' || v === '1';
-  return fallback;
-};
 
 interface WriteOp {
   collectionName: string;
@@ -440,11 +908,28 @@ interface WriteOp {
   mirrorData: { id: string } & Record<string, unknown>;
 }
 
-async function commitOpsInBatches(ops: WriteOp[], dualDb: boolean): Promise<number> {
+function dedupeOpsById(ops: WriteOp[]): WriteOp[] {
+  const map = new Map<string, WriteOp>();
+  for (const op of ops) {
+    map.set(op.id, op);
+  }
+  return Array.from(map.values());
+}
+
+export type RestoreProgressCallback = (done: number, total: number, label: string) => void;
+
+async function commitOpsInBatches(
+  ops: WriteOp[],
+  dualDb: boolean,
+  label: string,
+  progressState: { done: number; total: number },
+  onProgress?: RestoreProgressCallback
+): Promise<number> {
+  const uniqueOps = dedupeOpsById(ops);
   let restored = 0;
-  const CHUNK = 300;
-  for (let i = 0; i < ops.length; i += CHUNK) {
-    const slice = ops.slice(i, i + CHUNK);
+  const CHUNK = 200;
+  for (let i = 0; i < uniqueOps.length; i += CHUNK) {
+    const slice = uniqueOps.slice(i, i + CHUNK);
     const snaps = await Promise.all(slice.map((op) => getDoc(doc(db, op.collectionName, op.id))));
     const batch = writeBatch(db);
     slice.forEach((op, idx) => {
@@ -461,6 +946,8 @@ async function commitOpsInBatches(ops: WriteOp[], dualDb: boolean): Promise<numb
       restored++;
     });
     await batch.commit();
+    progressState.done += slice.length;
+    onProgress?.(progressState.done, progressState.total, label);
     slice.forEach((op) => {
       void mirrorPut(dualDb, op.mirrorStore, op.id, op.mirrorData, 'update');
     });
@@ -472,20 +959,23 @@ export async function restoreSqlDump(
   uid: string,
   parsed: ParsedSqlDump,
   isAdmin: boolean,
-  dualDb: boolean
+  dualDb: boolean,
+  onProgress?: RestoreProgressCallback
 ): Promise<number> {
   let totalRestored = 0;
 
-  // 1. Bills FIRST so ncnd_settlements existence check succeeds in firestore.rules
+  // Build ops upfront so we have accurate progress total and deduplication
   const billOps: WriteOp[] = [];
+  const validBillIds = new Set<string>();
   parsed.bills.forEach((row, idx) => {
-    const date = asStr(row.date);
-    const time = asStr(row.time, '00:00');
+    const date = normalizeDateKey(asStr(row.date));
+    const time = normalizeTimeHM(asStr(row.time, '00:00'));
     const title = clampStr(asStr(row.title), FIELD_LIMITS.TITLE_MAX);
     const amount = clampPositiveAmount(asNum(row.amount));
     if (!isValidDateKey(date) || !isValidTimeHM(time) || !title || amount <= 0) return;
 
     const id = sanitizeId(asStr(row.id), 'sql_bill', idx);
+    validBillIds.add(id);
     const typeRaw = asStr(row.type, 'debit').toLowerCase();
     const type: BillType = typeRaw === 'credit' ? 'credit' : 'debit';
     const updateData = {
@@ -509,18 +999,17 @@ export async function restoreSqlDump(
       mirrorData: { id, ownerId: uid, ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(billOps, dualDb);
 
-  // 2. Members
   const memberOps: WriteOp[] = [];
   parsed.members.forEach((row) => {
     const name = clampStr(asStr(row.name), FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
     if (!name) return;
     const id = memberIdFromName(name);
+    if (!id || !SAFE_ID_RE.test(id)) return;
     const updateData = {
       name,
       phone: clampStr(asStr(row.phone), FIELD_LIMITS.MEMBER_PHONE_MAX),
-      note: clampStr(asStr(row.note), FIELD_LIMITS.COIN_NOTE_MAX),
+      note: clampStr(asStr(row.note ?? row.notes), FIELD_LIMITS.COIN_NOTE_MAX),
     };
     memberOps.push({
       collectionName: 'wsMembers',
@@ -531,12 +1020,10 @@ export async function restoreSqlDump(
       mirrorData: { id, ownerId: uid, nameLower: name.toLowerCase(), ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(memberOps, dualDb);
 
-  // 3. Coins
   const coinOps: WriteOp[] = [];
   parsed.coins.forEach((row, idx) => {
-    const date = asStr(row.date);
+    const date = normalizeDateKey(asStr(row.date));
     const memberName = clampStr(asStr(row.member_name), FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
     if (!isValidDateKey(date) || !memberName) return;
 
@@ -562,12 +1049,10 @@ export async function restoreSqlDump(
       mirrorData: { id, ownerId: uid, ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(coinOps, dualDb);
 
-  // 4. Notes & Tasks
   const noteOps: WriteOp[] = [];
   parsed.notes.forEach((row, idx) => {
-    const date = asStr(row.date);
+    const date = normalizeDateKey(asStr(row.date));
     const title = clampStr(asStr(row.title), FIELD_LIMITS.TITLE_MAX);
     if (!isValidDateKey(date) || !title) return;
 
@@ -591,12 +1076,10 @@ export async function restoreSqlDump(
       mirrorData: { id, ownerId: uid, ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(noteOps, dualDb);
 
-  // 5. Denominations
   const denomOps: WriteOp[] = [];
   parsed.denominations.forEach((row) => {
-    const date = asStr(row.date);
+    const date = normalizeDateKey(asStr(row.date));
     if (!isValidDateKey(date)) return;
     const counts: DenomCounts = {
       d1000: clampNonNegInt(asNum(row.d1000)),
@@ -626,12 +1109,10 @@ export async function restoreSqlDump(
       mirrorData: { id: date, ownerId: uid, date, ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(denomOps, dualDb);
 
-  // 6. Day States
   const dayOps: WriteOp[] = [];
   parsed.dayStates.forEach((row) => {
-    const date = asStr(row.date);
+    const date = normalizeDateKey(asStr(row.date));
     if (!isValidDateKey(date)) return;
     const statusRaw = asStr(row.status, 'open').toLowerCase();
     const status: DayStatus = statusRaw === 'closed' ? 'closed' : 'open';
@@ -649,17 +1130,15 @@ export async function restoreSqlDump(
       mirrorData: { id: date, ownerId: uid, date, ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(dayOps, dualDb);
 
-  // 7. Fly NCND Settlements (after bills)
-  const ncndOps: WriteOp[] = [];
+  const candidateNcndOps: WriteOp[] = [];
   parsed.ncndSettlements.forEach((row) => {
     const billId = asStr(row.bill_id).trim();
-    const receivedDate = asStr(row.received_date);
+    const receivedDate = normalizeDateKey(asStr(row.received_date));
     if (!billId || !SAFE_ID_RE.test(billId) || !isValidDateKey(receivedDate)) return;
     const billAmount = clampNonNegNumber(asNum(row.bill_amount));
     const cashReceived = clampNonNegNumber(asNum(row.cash_received));
-    const status = cashReceived <= 0 ? 'pending' : cashReceived >= billAmount ? 'received' : 'partial';
+    const status = cashReceived <= 0 ? 'pending' : cashReceived >= billAmount - 0.01 ? 'received' : 'partial';
     const updateData = {
       billAmount,
       cashReceived,
@@ -667,7 +1146,7 @@ export async function restoreSqlDump(
       status,
       note: clampStr(asStr(row.note), FIELD_LIMITS.NCND_NOTE_MAX),
     };
-    ncndOps.push({
+    candidateNcndOps.push({
       collectionName: 'wsNcndSettlements',
       id: billId,
       createData: { ownerId: uid, billId, ...updateData },
@@ -676,7 +1155,72 @@ export async function restoreSqlDump(
       mirrorData: { id: billId, ownerId: uid, billId, ...updateData },
     });
   });
-  totalRestored += await commitOpsInBatches(ncndOps, dualDb);
+
+  const uniqueBillOps = dedupeOpsById(billOps);
+  const uniqueMemberOps = dedupeOpsById(memberOps);
+  const uniqueCoinOps = dedupeOpsById(coinOps);
+  const uniqueNoteOps = dedupeOpsById(noteOps);
+  const uniqueDenomOps = dedupeOpsById(denomOps);
+  const uniqueDayOps = dedupeOpsById(dayOps);
+  const uniqueNcndOps = dedupeOpsById(candidateNcndOps);
+
+  const progressState = {
+    done: 0,
+    total:
+      uniqueBillOps.length +
+      uniqueMemberOps.length +
+      uniqueCoinOps.length +
+      uniqueNoteOps.length +
+      uniqueDenomOps.length +
+      uniqueDayOps.length +
+      uniqueNcndOps.length +
+      (isAdmin && parsed.settings ? 1 : 0),
+  };
+
+  onProgress?.(0, progressState.total, 'Starting restore...');
+
+  // 1. Bills FIRST so ncnd_settlements existence check succeeds in firestore.rules
+  totalRestored += await commitOpsInBatches(uniqueBillOps, dualDb, 'bills', progressState, onProgress);
+
+  // 2. Members
+  totalRestored += await commitOpsInBatches(uniqueMemberOps, dualDb, 'members', progressState, onProgress);
+
+  // 3. Coins
+  totalRestored += await commitOpsInBatches(uniqueCoinOps, dualDb, 'coins', progressState, onProgress);
+
+  // 4. Notes & Tasks
+  totalRestored += await commitOpsInBatches(uniqueNoteOps, dualDb, 'notes', progressState, onProgress);
+
+  // 5. Denominations
+  totalRestored += await commitOpsInBatches(uniqueDenomOps, dualDb, 'denominations', progressState, onProgress);
+
+  // 6. Day States
+  totalRestored += await commitOpsInBatches(uniqueDayOps, dualDb, 'day statuses', progressState, onProgress);
+
+  // 7. Fly NCND Settlements (verify bill exists if it wasn't part of this restore batch)
+  const verifiedNcndOps: WriteOp[] = [];
+  const needCheck: WriteOp[] = [];
+  for (const op of uniqueNcndOps) {
+    if (validBillIds.has(op.id)) {
+      verifiedNcndOps.push(op);
+    } else {
+      needCheck.push(op);
+    }
+  }
+  if (needCheck.length > 0) {
+    const checks = await Promise.all(needCheck.map((op) => getDoc(doc(db, 'wsBills', op.id))));
+    needCheck.forEach((op, idx) => {
+      if (checks[idx].exists()) verifiedNcndOps.push(op);
+      else progressState.done++;
+    });
+  }
+  totalRestored += await commitOpsInBatches(
+    verifiedNcndOps,
+    dualDb,
+    'Fly NCND settlements',
+    progressState,
+    onProgress
+  );
 
   // 8. Settings (admin only)
   if (isAdmin && parsed.settings) {
@@ -694,6 +1238,8 @@ export async function restoreSqlDump(
     );
     await batch.commit();
     totalRestored++;
+    progressState.done++;
+    onProgress?.(progressState.done, progressState.total, 'settings');
   }
 
   return totalRestored;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Database, Download, Moon, RefreshCw, Sun, Trash2, Upload } from 'lucide-react';
+import { Check, Copy, Database, Download, Eye, EyeOff, Moon, RefreshCw, Server, Sun, Trash2, Upload } from 'lucide-react';
 import {
   CURRENCIES,
   FIELD_LIMITS,
@@ -24,6 +24,45 @@ import {
 import { downloadTextFile } from '../lib/markdownIO';
 import { buildSqlDump, parseSqlDump, restoreSqlDump, type ParsedSqlDump } from '../lib/sqlBackup';
 import { PWAInstallButton } from './PWAInstallButton';
+
+interface MysqlDbConfig {
+  enabled: boolean;
+  host: string;
+  dbName: string;
+  user: string;
+  pass: string;
+}
+
+const MYSQL_CONFIG_STORAGE_KEY = 'flybook_mysql_config';
+
+const DEFAULT_MYSQL_CONFIG: MysqlDbConfig = {
+  enabled: true,
+  host: 'localhost',
+  dbName: 'flybook_db',
+  user: 'root',
+  pass: '',
+};
+
+function loadMysqlConfig(): MysqlDbConfig {
+  try {
+    const raw = localStorage.getItem(MYSQL_CONFIG_STORAGE_KEY);
+    if (!raw) return DEFAULT_MYSQL_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<MysqlDbConfig>;
+    return {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      host: typeof parsed.host === 'string' && parsed.host.trim() ? parsed.host : 'localhost',
+      dbName: typeof parsed.dbName === 'string' && parsed.dbName.trim() ? parsed.dbName : 'flybook_db',
+      user: typeof parsed.user === 'string' ? parsed.user : 'root',
+      pass: typeof parsed.pass === 'string' ? parsed.pass : '',
+    };
+  } catch {
+    return DEFAULT_MYSQL_CONFIG;
+  }
+}
+
+function escapePhpSingleQuote(val: string): string {
+  return String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
 
 interface Props {
   uid: string;
@@ -64,11 +103,18 @@ export const SettingsView: React.FC<Props> = ({
   const [mirrorStats, setMirrorStats] = useState<MirrorStats | null>(null);
   const [syncingMirror, setSyncingMirror] = useState(false);
 
+  // Second Database (MySQL) configuration state (stored locally only)
+  const [mysqlConfig, setMysqlConfig] = useState<MysqlDbConfig>(() => loadMysqlConfig());
+  const [showMysqlPass, setShowMysqlPass] = useState(false);
+  const [mysqlFeedback, setMysqlFeedback] = useState<string | null>(null);
+  const [mysqlCopied, setMysqlCopied] = useState(false);
+
   // SQL Database Download / Upload state
   const sqlInputRef = useRef<HTMLInputElement | null>(null);
   const [sqlFileName, setSqlFileName] = useState<string | null>(null);
   const [parsedSql, setParsedSql] = useState<ParsedSqlDump | null>(null);
   const [restoringSql, setRestoringSql] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [sqlFeedback, setSqlFeedback] = useState<string | null>(null);
   const [sqlError, setSqlError] = useState<string | null>(null);
 
@@ -125,25 +171,85 @@ export const SettingsView: React.FC<Props> = ({
     downloadTextFile(`FlyBook_Backup_${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json;charset=utf-8;');
   };
 
+  const handleSaveMysqlConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: MysqlDbConfig = {
+      enabled: mysqlConfig.enabled,
+      host: mysqlConfig.host.trim() || 'localhost',
+      dbName: mysqlConfig.dbName.trim() || 'flybook_db',
+      user: mysqlConfig.user.trim(),
+      pass: mysqlConfig.pass,
+    };
+    setMysqlConfig(cleaned);
+    try {
+      localStorage.setItem(MYSQL_CONFIG_STORAGE_KEY, JSON.stringify(cleaned));
+      setMysqlFeedback('Second database (MySQL) configuration saved on this device.');
+    } catch {
+      setMysqlFeedback('Unable to save configuration in browser storage.');
+    }
+  };
+
+  const handleResetMysqlConfig = () => {
+    setMysqlConfig(DEFAULT_MYSQL_CONFIG);
+    try {
+      localStorage.setItem(MYSQL_CONFIG_STORAGE_KEY, JSON.stringify(DEFAULT_MYSQL_CONFIG));
+    } catch {
+      // ignore storage errors
+    }
+    setMysqlFeedback('Reset to default MySQL settings (localhost / flybook_db / root).');
+  };
+
+  const handleCopyMysqlSnippet = async () => {
+    const snippet = [
+      '<?php',
+      `define('DB_HOST', '${escapePhpSingleQuote(mysqlConfig.host.trim() || 'localhost')}');`,
+      `define('DB_NAME', '${escapePhpSingleQuote(mysqlConfig.dbName.trim() || 'flybook_db')}');`,
+      `define('DB_USER', '${escapePhpSingleQuote(mysqlConfig.user.trim())}');`,
+      `define('DB_PASS', '${escapePhpSingleQuote(mysqlConfig.pass)}');`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setMysqlCopied(true);
+      window.setTimeout(() => setMysqlCopied(false), 2000);
+    } catch {
+      setMysqlFeedback('Clipboard unavailable. Select and copy the values manually.');
+    }
+  };
+
   const handleDownloadSql = () => {
     setSqlError(null);
-    const sql = buildSqlDump({
-      bills,
-      coins,
-      members,
-      notes,
-      denominations,
-      dayStates,
-      ncndSettlements,
-      currency,
-      dualDbEnabled,
-    });
+    const sql = buildSqlDump(
+      {
+        bills,
+        coins,
+        members,
+        notes,
+        denominations,
+        dayStates,
+        ncndSettlements,
+        currency,
+        dualDbEnabled,
+      },
+      {
+        enabled: mysqlConfig.enabled,
+        dbName: mysqlConfig.dbName,
+        host: mysqlConfig.host,
+        user: mysqlConfig.user,
+      }
+    );
+    const prefix = mysqlConfig.enabled && mysqlConfig.dbName.trim()
+      ? mysqlConfig.dbName.trim().replace(/[^a-zA-Z0-9_\-]/g, '_')
+      : 'FlyBook_Database';
     downloadTextFile(
-      `FlyBook_Database_${new Date().toISOString().slice(0, 10)}.sql`,
+      `${prefix}_${new Date().toISOString().slice(0, 10)}.sql`,
       sql,
       'application/sql;charset=utf-8;'
     );
-    setSqlFeedback('SQL database file downloaded.');
+    setSqlFeedback(
+      mysqlConfig.enabled
+        ? `SQL database file downloaded for ${mysqlConfig.dbName || 'flybook_db'}.`
+        : 'SQL database file downloaded.'
+    );
   };
 
   const handleSqlFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -151,6 +257,7 @@ export const SettingsView: React.FC<Props> = ({
     if (!file) return;
     setSqlError(null);
     setSqlFeedback(null);
+    setRestoreProgress(null);
     try {
       const text = await file.text();
       const parsed = parseSqlDump(text);
@@ -176,12 +283,22 @@ export const SettingsView: React.FC<Props> = ({
     setRestoringSql(true);
     setSqlError(null);
     setSqlFeedback(null);
+    setRestoreProgress({ done: 0, total: parsedSql.totalRows, label: 'Preparing...' });
     try {
-      const count = await restoreSqlDump(uid, parsedSql, isAdmin, dualDbEnabled);
+      const count = await restoreSqlDump(
+        uid,
+        parsedSql,
+        isAdmin,
+        dualDbEnabled,
+        (done, total, label) => {
+          setRestoreProgress({ done, total, label });
+        }
+      );
       await refreshStats();
       setSqlFeedback(`Restored ${count} record(s) from ${sqlFileName || 'SQL file'} into Cloud Firestore.`);
       setParsedSql(null);
       setSqlFileName(null);
+      setRestoreProgress(null);
     } catch (err) {
       setSqlError(err instanceof Error ? err.message : 'SQL restore failed.');
     } finally {
@@ -285,6 +402,149 @@ export const SettingsView: React.FC<Props> = ({
         </form>
       </section>
 
+      {/* Second Database Configuration (MySQL) */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Server className="h-5 w-5 text-[#1B2A4A] dark:text-slate-300 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Second Database Configuration (MySQL)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Configure your local MySQL target settings for SQL backups and PHP setup. Saved privately on this device.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyMysqlSnippet}
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+          >
+            {mysqlCopied ? <Check className="h-3.5 w-3.5 text-[#15803D]" /> : <Copy className="h-3.5 w-3.5" />}
+            {mysqlCopied ? 'Copied' : 'Copy PHP Config'}
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveMysqlConfig} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                DB_HOST
+              </label>
+              <input
+                type="text"
+                value={mysqlConfig.host}
+                onChange={(e) => setMysqlConfig((prev) => ({ ...prev, host: e.target.value }))}
+                placeholder="localhost"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                DB_NAME
+              </label>
+              <input
+                type="text"
+                value={mysqlConfig.dbName}
+                onChange={(e) => setMysqlConfig((prev) => ({ ...prev, dbName: e.target.value }))}
+                placeholder="flybook_db"
+                required
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                DB_USER
+              </label>
+              <input
+                type="text"
+                value={mysqlConfig.user}
+                onChange={(e) => setMysqlConfig((prev) => ({ ...prev, user: e.target.value }))}
+                placeholder="root"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                DB_PASS
+              </label>
+              <div className="relative">
+                <input
+                  type={showMysqlPass ? 'text' : 'password'}
+                  value={mysqlConfig.pass}
+                  onChange={(e) => setMysqlConfig((prev) => ({ ...prev, pass: e.target.value }))}
+                  placeholder="(empty)"
+                  autoComplete="off"
+                  className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-10 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowMysqlPass((v) => !v)}
+                  aria-label={showMysqlPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {showMysqlPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between py-2 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                Use target DB name in SQL exports
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Tag downloaded <span className="font-mono">.sql</span> files with <span className="font-mono">{mysqlConfig.dbName.trim() || 'flybook_db'}</span>.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={mysqlConfig.enabled}
+              onClick={() => setMysqlConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
+              className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                mysqlConfig.enabled ? 'bg-[#15803D]' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
+                  mysqlConfig.enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 px-3 py-2">
+            Note: Browser apps cannot connect directly to a local <span className="font-mono">localhost</span> MySQL server. These credentials stay saved locally for SQL export headers and PHP setup, while Cloud Firestore handles live storage and SQL backup restores below.
+          </p>
+
+          {mysqlFeedback && (
+            <p className="inline-flex items-center gap-1.5 text-xs text-[#15803D] dark:text-emerald-400">
+              <Check className="h-3.5 w-3.5" /> {mysqlFeedback}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center min-h-[42px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-sm font-medium cursor-pointer"
+            >
+              Save DB Config
+            </button>
+            <button
+              type="button"
+              onClick={handleResetMysqlConfig}
+              className="min-h-[42px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Reset Defaults
+            </button>
+          </div>
+        </form>
+      </section>
+
       {/* SQL Database Download & Upload */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4">
         <div className="flex items-start gap-3">
@@ -294,7 +554,7 @@ export const SettingsView: React.FC<Props> = ({
               SQL Database Download &amp; Upload
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Download all FlyBook tables as a standard <span className="font-mono">.sql</span> file, or upload a <span className="font-mono">.sql</span> backup to restore records into Cloud Firestore.
+              Download all FlyBook tables as a <span className="font-mono">.sql</span> file, or upload a FlyBook / MySQL backup (<span className="font-mono">.sql</span>) to restore records into Cloud Firestore.
             </p>
           </div>
         </div>
@@ -319,7 +579,8 @@ export const SettingsView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => sqlInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            disabled={restoringSql}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
           >
             <Upload className="h-3.5 w-3.5" />
             Upload SQL (.sql)
@@ -328,9 +589,19 @@ export const SettingsView: React.FC<Props> = ({
 
         {parsedSql && (
           <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
-            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
-              Ready to restore from <span className="font-mono">{sqlFileName}</span> ({parsedSql.totalRows} total row{parsedSql.totalRows === 1 ? '' : 's'})
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                Ready to restore from <span className="font-mono">{sqlFileName}</span> ({parsedSql.totalRows} total row{parsedSql.totalRows === 1 ? '' : 's'})
+              </p>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                {parsedSql.sourceFormat === 'mysql'
+                  ? 'MySQL Backup'
+                  : parsedSql.sourceFormat === 'mixed'
+                    ? 'Mixed SQL'
+                    : 'FlyBook SQL'}
+              </span>
+            </div>
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600 dark:text-slate-300 font-mono">
               <span>Bills: {parsedSql.bills.length}</span>
               <span>Coins: {parsedSql.coins.length}</span>
@@ -338,9 +609,52 @@ export const SettingsView: React.FC<Props> = ({
               <span>Notes: {parsedSql.notes.length}</span>
               <span>Denom: {parsedSql.denominations.length}</span>
               <span>Days: {parsedSql.dayStates.length}</span>
-              <span>NCND: {parsedSql.ncndSettlements.length}</span>
+              <span>
+                NCND: {parsedSql.ncndSettlements.length}
+                {parsedSql.rawFlyNcndEntries > 0 ? `/${parsedSql.rawFlyNcndEntries}` : ''}
+              </span>
               <span>Settings: {parsedSql.settings ? 1 : 0}</span>
             </div>
+
+            {(parsedSql.skippedDeleted > 0 || Object.keys(parsedSql.ignoredTables).length > 0) && (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                {parsedSql.skippedDeleted > 0 && (
+                  <p>Skipped {parsedSql.skippedDeleted} deleted bill row(s).</p>
+                )}
+                {Object.keys(parsedSql.ignoredTables).length > 0 && (
+                  <p>
+                    Other tables skipped:{' '}
+                    {Object.entries(parsedSql.ignoredTables)
+                      .map(([k, v]) => `${k} (${v})`)
+                      .join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {restoringSql && restoreProgress && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+                  <span>Restoring {restoreProgress.label}...</span>
+                  <span>
+                    {restoreProgress.done} / {restoreProgress.total}
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-[#1B2A4A] dark:bg-emerald-500 transition-all duration-200"
+                    style={{
+                      width: `${
+                        restoreProgress.total > 0
+                          ? Math.min(100, Math.round((restoreProgress.done / restoreProgress.total) * 100))
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
               <button
                 type="button"
@@ -357,6 +671,7 @@ export const SettingsView: React.FC<Props> = ({
                 onClick={() => {
                   setParsedSql(null);
                   setSqlFileName(null);
+                  setRestoreProgress(null);
                 }}
                 className="min-h-[38px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
               >
