@@ -9,7 +9,7 @@ import {
   type CurrencyCode,
 } from '../types/flybook';
 import { formatMoney, formatNumber, getCurrentTimeHM } from '../lib/dateUtils';
-import { createBill } from '../lib/flybookService';
+import { createBill, toggleBillChecked } from '../lib/flybookService';
 import { exportAbove10kPdf } from '../lib/pdfExport';
 import { DayLockBanner } from './DayLockBanner';
 import { EntryModal } from './EntryModal';
@@ -54,6 +54,7 @@ export const Above10kView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const thresholdLabel = inclusive ? '≥ 10,000' : '> 10,000';
 
@@ -125,6 +126,19 @@ export const Above10kView: React.FC<Props> = ({
       setError(err instanceof Error ? err.message : 'Unable to save bill.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleChecked = async (b: BillEntry) => {
+    if (!isDayOpen || togglingId === b.id) return;
+    setTogglingId(b.id);
+    setError(null);
+    try {
+      await toggleBillChecked(uid, b.id, !b.checked, dualDbEnabled);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update bill tick.');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -225,7 +239,7 @@ export const Above10kView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => exportAbove10kPdf(highValueBills, thresholdLabel, accountName, currency)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+              className="fb-btn-pdf inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 whitespace-nowrap cursor-pointer"
             >
               <FileDown className="h-3.5 w-3.5" /> PDF
             </button>
@@ -233,7 +247,7 @@ export const Above10kView: React.FC<Props> = ({
               type="button"
               disabled={!isDayOpen}
               onClick={openAddModal}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="fb-btn-add inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               Add 10k+ Bill
@@ -255,7 +269,7 @@ export const Above10kView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={openAddModal}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+                className="fb-btn-add inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] text-white text-xs font-medium cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
                 Add 10k+ Bill
@@ -267,6 +281,9 @@ export const Above10kView: React.FC<Props> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-[#1B2A4A] text-white text-xs font-semibold">
+                  <th className="py-3 px-4 w-12 text-center" aria-label="Tick">
+                    <Check className="h-3.5 w-3.5 mx-auto" />
+                  </th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Particulars</th>
                   <th className="py-3 px-4">Category</th>
@@ -279,6 +296,23 @@ export const Above10kView: React.FC<Props> = ({
                   const ncnd = isFlyNcndBill(b);
                   return (
                     <tr key={b.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 text-center">
+                        <button
+                          type="button"
+                          disabled={!isDayOpen || togglingId === b.id}
+                          onClick={() => handleToggleChecked(b)}
+                          aria-pressed={Boolean(b.checked)}
+                          aria-label={b.checked ? 'Uncheck bill' : 'Mark bill checked'}
+                          title={b.checked ? 'Checked (shown in PDF & Excel)' : 'Click to tick'}
+                          className={`inline-flex items-center justify-center h-6 w-6 rounded-md border transition-colors cursor-pointer disabled:opacity-40 ${
+                            b.checked
+                              ? 'bg-[#15803D] border-[#15803D] text-white'
+                              : 'border-slate-300 dark:border-slate-600 text-transparent hover:border-[#15803D]'
+                          }`}
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                        </button>
+                      </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {b.date} · {b.time}
                       </td>
@@ -452,14 +486,7 @@ export const Above10kView: React.FC<Props> = ({
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setAddOpen(false)}
-              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
-            >
-              Close
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="submit"
               disabled={!isDayOpen || saving}
@@ -467,6 +494,13 @@ export const Above10kView: React.FC<Props> = ({
             >
               <Plus className="h-4 w-4" />
               {saving ? 'Saving...' : 'Save 10k+ Bill'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddOpen(false)}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Close
             </button>
           </div>
         </form>

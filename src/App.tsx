@@ -23,9 +23,12 @@ import {
   Coins,
   FileBarChart,
   Lock,
+  LogOut,
   Menu,
   Moon,
   NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
   PlaneTakeoff,
   ReceiptText,
   Settings,
@@ -156,6 +159,13 @@ function FlyBookApp() {
   const [activeTab, setActiveTab] = useState<AppTab>('bills');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('flybook_sidebar') !== 'closed';
+    } catch {
+      return true;
+    }
+  });
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -185,6 +195,14 @@ function FlyBookApp() {
       // ignore storage errors
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('flybook_sidebar', sidebarOpen ? 'open' : 'closed');
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarOpen]);
 
   useEffect(() => {
     void testConnection();
@@ -436,18 +454,34 @@ function FlyBookApp() {
   return (
     <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#0C111B] text-[#111827] dark:text-[#F1F5F9] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26]">
-        <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
+      <aside
+        aria-hidden={!sidebarOpen}
+        className={`hidden lg:flex lg:flex-col lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-[#131A26] overflow-hidden transition-[width,opacity,border-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          sidebarOpen
+            ? 'lg:w-64 opacity-100 border-r border-slate-200 dark:border-slate-800'
+            : 'lg:w-0 opacity-0 border-r-0 pointer-events-none'
+        }`}
+      >
+        <div className="w-64 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigate('bills')}
-            className="font-display text-xl font-bold tracking-tight text-[#1B2A4A] dark:text-white whitespace-nowrap"
+            className="font-display text-xl font-bold tracking-tight text-[#1B2A4A] dark:text-white whitespace-nowrap hover:opacity-80"
           >
             FlyBook
           </button>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-[#1B2A4A] dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+            aria-label="Close side panel"
+            title="Close side panel"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Primary navigation">
+        <nav className="w-64 flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Primary navigation">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -456,7 +490,7 @@ function FlyBookApp() {
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap ${
                   active
                     ? 'bg-[#1B2A4A] text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
@@ -469,13 +503,24 @@ function FlyBookApp() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+        <div className="w-64 p-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
           <PWAInstallButton />
           <div className="flex items-center justify-between gap-2 text-xs">
             <div className="min-w-0">
-              <p className="font-medium text-slate-800 dark:text-slate-200 truncate">{accountName}</p>
-              <p className="text-slate-500 dark:text-slate-400 truncate">
-                {user.role === 'admin' ? 'Admin' : 'User'} · {currency}
+              <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                {accountName}
+              </p>
+              <p className="mt-0.5 flex items-center gap-1.5 text-slate-500 dark:text-slate-400 truncate">
+                {user.role === 'admin' ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    Admin
+                  </span>
+                ) : (
+                  <span className="font-medium text-slate-600 dark:text-slate-300">User</span>
+                )}
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">{currency}</span>
               </p>
             </div>
             <button
@@ -483,6 +528,7 @@ function FlyBookApp() {
               onClick={() => setDarkMode((v) => !v)}
               className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
               aria-label="Toggle theme"
+              title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -507,10 +553,19 @@ function FlyBookApp() {
             <button
               type="button"
               onClick={() => setDarkMode((v) => !v)}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
               aria-label="Toggle theme"
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="fb-btn-logout min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-[#B91C1C] dark:text-rose-400 cursor-pointer"
+              aria-label="Logout"
+              title="Logout"
+            >
+              <LogOut className="h-4 w-4" />
             </button>
           </div>
         </header>
@@ -518,25 +573,46 @@ function FlyBookApp() {
         {/* Workspace Toolbar */}
         <div className="bg-white dark:bg-[#131A26] border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-4">
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-                {activeNavMeta.label}
-              </h1>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
-                <span>{formatDateHuman(selectedDate)}</span>
-                <span aria-hidden="true">·</span>
-                {isDayOpen ? (
-                  <span className="text-[#15803D] dark:text-emerald-400 font-medium inline-flex items-center gap-1">
-                    <Unlock className="h-3 w-3" /> Open
-                  </span>
-                ) : (
-                  <span className="text-[#B91C1C] dark:text-red-400 font-medium inline-flex items-center gap-1">
-                    <Lock className="h-3 w-3" /> Closed
-                  </span>
-                )}
-                <span aria-hidden="true">·</span>
-                <span>{dualDbEnabled ? 'Dual backup on' : 'Cloud sync on'}</span>
-              </p>
+            <div className="flex items-start gap-3 min-w-0">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  className="hidden lg:inline-flex mt-0.5 min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                  aria-label="Open side panel"
+                  title="Open side panel"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                </button>
+              )}
+              <div className="min-w-0">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate">
+                  {activeNavMeta.label}
+                </h1>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                  <span>{formatDateHuman(selectedDate)}</span>
+                  <span aria-hidden="true">·</span>
+                  {isDayOpen ? (
+                    <span className="text-[#15803D] dark:text-emerald-400 font-medium inline-flex items-center gap-1">
+                      <Unlock className="h-3 w-3" /> Open
+                    </span>
+                  ) : (
+                    <span className="text-[#B91C1C] dark:text-red-400 font-medium inline-flex items-center gap-1">
+                      <Lock className="h-3 w-3" /> Closed
+                    </span>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span>{dualDbEnabled ? 'Dual backup on' : 'Cloud sync on'}</span>
+                  {user.role === 'admin' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                        <ShieldCheck className="h-3.5 w-3.5" /> Admin
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 self-start sm:self-auto">
@@ -569,11 +645,19 @@ function FlyBookApp() {
                 <button
                   type="button"
                   onClick={() => setSelectedDate(today)}
-                  className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                  className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
                 >
                   Today
                 </button>
               )}
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="fb-btn-logout hidden lg:inline-flex items-center gap-1.5 min-h-[38px] px-3.5 ml-1 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-xs font-medium text-[#B91C1C] dark:text-rose-400 whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Logout
+              </button>
             </div>
           </div>
         </div>
@@ -594,7 +678,7 @@ function FlyBookApp() {
                 <div className="h-56 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] animate-pulse" />
               </div>
             ) : (
-              <>
+              <div key={activeTab} className="fb-page-enter">
                 {activeTab === 'bills' && (
                   <BillsView
                     uid={uid}
@@ -710,7 +794,6 @@ function FlyBookApp() {
                     profile={profileObj}
                     darkMode={darkMode}
                     onToggleDark={() => setDarkMode((v) => !v)}
-                    onSignOut={handleSignOut}
                     bills={bills}
                     coins={coins}
                     notes={notes}
@@ -720,7 +803,7 @@ function FlyBookApp() {
                     members={members}
                   />
                 )}
-              </>
+              </div>
             )}
           </div>
         </main>
@@ -771,25 +854,33 @@ function FlyBookApp() {
       {/* Mobile "More" Bottom Sheet */}
       {moreSheetOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
+          className="fb-backdrop-in lg:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
           onClick={() => setMoreSheetOpen(false)}
           role="dialog"
           aria-modal="true"
           aria-label="More options"
         >
           <div
-            className="w-full max-h-[82vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-[#131A26] border-t border-slate-200 dark:border-slate-800 p-5 pb-8 space-y-2"
+            className="fb-sheet-in w-full max-h-[82vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-[#131A26] border-t border-slate-200 dark:border-slate-800 p-5 pb-8 space-y-2"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
             <div className="flex items-center justify-between pb-2">
-              <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {accountName} · {user.role === 'admin' ? 'Admin' : 'User'}
+              <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                <span>{accountName}</span>
+                <span aria-hidden="true">·</span>
+                {user.role === 'admin' ? (
+                  <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                    <ShieldCheck className="h-3.5 w-3.5" /> Admin
+                  </span>
+                ) : (
+                  <span className="text-slate-600 dark:text-slate-300">User</span>
+                )}
               </p>
               <button
                 type="button"
                 onClick={() => setMoreSheetOpen(false)}
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800"
                 aria-label="Close menu"
               >
                 <X className="h-4 w-4" />
@@ -819,8 +910,9 @@ function FlyBookApp() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full mt-2 py-3 text-sm font-medium text-[#B91C1C] dark:text-red-400"
+              className="fb-btn-logout w-full mt-2 py-3 rounded-xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-sm font-medium text-[#B91C1C] dark:text-rose-400 flex items-center justify-center gap-2 cursor-pointer"
             >
+              <LogOut className="h-4 w-4" />
               Sign Out
             </button>
           </div>

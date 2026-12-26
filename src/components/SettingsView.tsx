@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Database, Download, LogOut, Moon, RefreshCw, Sun, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Database, Download, Moon, RefreshCw, Sun, Trash2, Upload } from 'lucide-react';
 import {
   CURRENCIES,
   FIELD_LIMITS,
@@ -22,6 +22,7 @@ import {
   type MirrorStats,
 } from '../lib/secondaryMirror';
 import { downloadTextFile } from '../lib/markdownIO';
+import { buildSqlDump, parseSqlDump, restoreSqlDump, type ParsedSqlDump } from '../lib/sqlBackup';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -30,7 +31,6 @@ interface Props {
   profile: UserProfile | null;
   darkMode: boolean;
   onToggleDark: () => void;
-  onSignOut: () => Promise<void>;
   bills: BillEntry[];
   coins: CoinEntry[];
   notes: NoteTaskEntry[];
@@ -46,7 +46,6 @@ export const SettingsView: React.FC<Props> = ({
   profile,
   darkMode,
   onToggleDark,
-  onSignOut,
   bills,
   coins,
   notes,
@@ -64,6 +63,14 @@ export const SettingsView: React.FC<Props> = ({
 
   const [mirrorStats, setMirrorStats] = useState<MirrorStats | null>(null);
   const [syncingMirror, setSyncingMirror] = useState(false);
+
+  // SQL Database Download / Upload state
+  const sqlInputRef = useRef<HTMLInputElement | null>(null);
+  const [sqlFileName, setSqlFileName] = useState<string | null>(null);
+  const [parsedSql, setParsedSql] = useState<ParsedSqlDump | null>(null);
+  const [restoringSql, setRestoringSql] = useState(false);
+  const [sqlFeedback, setSqlFeedback] = useState<string | null>(null);
+  const [sqlError, setSqlError] = useState<string | null>(null);
 
   useEffect(() => {
     if (profile) {
@@ -116,6 +123,70 @@ export const SettingsView: React.FC<Props> = ({
   const handleExportBackup = async () => {
     const json = await exportMirrorJson();
     downloadTextFile(`FlyBook_Backup_${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json;charset=utf-8;');
+  };
+
+  const handleDownloadSql = () => {
+    setSqlError(null);
+    const sql = buildSqlDump({
+      bills,
+      coins,
+      members,
+      notes,
+      denominations,
+      dayStates,
+      ncndSettlements,
+      currency,
+      dualDbEnabled,
+    });
+    downloadTextFile(
+      `FlyBook_Database_${new Date().toISOString().slice(0, 10)}.sql`,
+      sql,
+      'application/sql;charset=utf-8;'
+    );
+    setSqlFeedback('SQL database file downloaded.');
+  };
+
+  const handleSqlFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSqlError(null);
+    setSqlFeedback(null);
+    try {
+      const text = await file.text();
+      const parsed = parseSqlDump(text);
+      if (parsed.totalRows === 0) {
+        setParsedSql(null);
+        setSqlFileName(null);
+        setSqlError('No valid INSERT statements found in this .sql file.');
+      } else {
+        setParsedSql(parsed);
+        setSqlFileName(file.name);
+      }
+    } catch (err) {
+      setParsedSql(null);
+      setSqlFileName(null);
+      setSqlError(err instanceof Error ? err.message : 'Unable to read SQL file.');
+    } finally {
+      if (sqlInputRef.current) sqlInputRef.current.value = '';
+    }
+  };
+
+  const handleRestoreSql = async () => {
+    if (!parsedSql) return;
+    setRestoringSql(true);
+    setSqlError(null);
+    setSqlFeedback(null);
+    try {
+      const count = await restoreSqlDump(uid, parsedSql, isAdmin, dualDbEnabled);
+      await refreshStats();
+      setSqlFeedback(`Restored ${count} record(s) from ${sqlFileName || 'SQL file'} into Cloud Firestore.`);
+      setParsedSql(null);
+      setSqlFileName(null);
+    } catch (err) {
+      setSqlError(err instanceof Error ? err.message : 'SQL restore failed.');
+    } finally {
+      setRestoringSql(false);
+    }
   };
 
   const handleClearMirror = async () => {
@@ -214,6 +285,95 @@ export const SettingsView: React.FC<Props> = ({
         </form>
       </section>
 
+      {/* SQL Database Download & Upload */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <Database className="h-5 w-5 text-[#1B2A4A] dark:text-slate-300 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              SQL Database Download &amp; Upload
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Download all FlyBook tables as a standard <span className="font-mono">.sql</span> file, or upload a <span className="font-mono">.sql</span> backup to restore records into Cloud Firestore.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadSql}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download SQL (.sql)
+          </button>
+
+          <input
+            ref={sqlInputRef}
+            type="file"
+            accept=".sql,.txt"
+            onChange={handleSqlFileSelected}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => sqlInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Upload SQL (.sql)
+          </button>
+        </div>
+
+        {parsedSql && (
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+              Ready to restore from <span className="font-mono">{sqlFileName}</span> ({parsedSql.totalRows} total row{parsedSql.totalRows === 1 ? '' : 's'})
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600 dark:text-slate-300 font-mono">
+              <span>Bills: {parsedSql.bills.length}</span>
+              <span>Coins: {parsedSql.coins.length}</span>
+              <span>Members: {parsedSql.members.length}</span>
+              <span>Notes: {parsedSql.notes.length}</span>
+              <span>Denom: {parsedSql.denominations.length}</span>
+              <span>Days: {parsedSql.dayStates.length}</span>
+              <span>NCND: {parsedSql.ncndSettlements.length}</span>
+              <span>Settings: {parsedSql.settings ? 1 : 0}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                disabled={restoringSql}
+                onClick={handleRestoreSql}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {restoringSql ? 'Restoring...' : 'Restore Database'}
+              </button>
+              <button
+                type="button"
+                disabled={restoringSql}
+                onClick={() => {
+                  setParsedSql(null);
+                  setSqlFileName(null);
+                }}
+                className="min-h-[38px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+
+        {sqlError && <p className="text-xs text-[#B91C1C] dark:text-red-400">{sqlError}</p>}
+        {sqlFeedback && (
+          <p className="inline-flex items-center gap-1.5 text-xs text-[#15803D] dark:text-emerald-400">
+            <Check className="h-3.5 w-3.5" /> {sqlFeedback}
+          </p>
+        )}
+      </section>
+
       {/* Dual Database Mirror Management */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4">
         <div className="flex items-start gap-3">
@@ -272,7 +432,7 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* Appearance, App Install & Sign Out */}
+      {/* Appearance & App Install (Sign Out moved to page header) */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -291,18 +451,8 @@ export const SettingsView: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="w-full sm:w-auto">
-            <PWAInstallButton />
-          </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-lg border border-red-200 dark:border-red-900 text-xs font-medium text-[#B91C1C] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign Out
-          </button>
+        <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
+          <PWAInstallButton />
         </div>
       </section>
     </div>

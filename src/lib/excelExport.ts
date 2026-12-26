@@ -58,67 +58,226 @@ function downloadXls(filename: string, title: string, subtitle: string, period: 
   URL.revokeObjectURL(url);
 }
 
+function formatDateDMY(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');
+  if (!m) return isoDate || '-';
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function formatGeneratedTimestamp(): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+function combineBillNote(bill: BillEntry): string {
+  const ref = (bill.reference || '').trim();
+  const note = (bill.note || '').trim();
+  if (ref && note) return `${ref}<br />${esc(note)}`;
+  if (ref) return esc(ref);
+  if (note) return esc(note);
+  return '-';
+}
+
+function triggerXlsDownload(filename: string, html: string): void {
+  const blob = new Blob(['\uFEFF', html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export function exportBillsExcel(
   bills: BillEntry[],
   periodLabel: string,
   periodSlug: string,
-  currency: CurrencyCode
+  currency: CurrencyCode,
+  accountName = 'All branches'
 ): void {
   const totalDebit = bills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
   const totalCredit = bills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
-  const net = totalCredit - totalDebit;
+  const hasCredit = totalCredit > 0;
+  const net = hasCredit ? totalCredit - totalDebit : totalDebit;
+  const totalCols = hasCredit ? 8 : 7;
 
-  const summary = `<table cellspacing="0" cellpadding="4">
+  // Group bills by branch/category just like the PDF sample
+  const groups = new Map<string, BillEntry[]>();
+  bills.forEach((b) => {
+    const key = (b.category || '').trim() || 'General';
+    const arr = groups.get(key) ?? [];
+    arr.push(b);
+    groups.set(key, arr);
+  });
+  const sortedGroups = Array.from(groups.entries()).sort(([a], [b]) => {
+    if (a === 'General') return 1;
+    if (b === 'General') return -1;
+    return a.localeCompare(b);
+  });
+
+  let rowNum = 1;
+  const groupHtml =
+    bills.length === 0
+      ? `<table class="grid" cellspacing="0" cellpadding="0" width="100%">
+          <tr>
+            <th style="width:32px">#</th>
+            <th style="width:82px">Date</th>
+            <th style="width:170px">Bill Name</th>
+            <th style="width:130px">Member</th>
+            <th style="width:92px;text-align:right">Debit</th>
+            <th style="width:170px">Notes</th>
+            <th style="width:34px;text-align:center">&#10003;</th>
+          </tr>
+          <tr>
+            <td colspan="7">No bill entries for this period.</td>
+          </tr>
+        </table>`
+      : sortedGroups
+          .map(([groupName, groupBills]) => {
+            const gDebit = groupBills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
+            const gCredit = groupBills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
+            const gNet = hasCredit ? gCredit - gDebit : gDebit;
+            const metaText = hasCredit
+              ? `Debit ${formatNumber(gDebit)} | Credit ${formatNumber(gCredit)} | Net ${formatNumber(gNet)}`
+              : `Debit ${formatNumber(gDebit)} | Net ${formatNumber(gNet)}`;
+
+            const rowsHtml = groupBills
+              .map((b) => {
+                const idx = rowNum++;
+                const member = (b.memberName || '').trim() || (b.category || '').trim() || '-';
+                const tickCell = b.checked ? '<td class="tick">&#9989;</td>' : '<td class="tick"></td>';
+                return `<tr>
+                  <td class="idx">${idx}</td>
+                  <td class="date">${esc(formatDateDMY(b.date))}</td>
+                  <td>${esc(b.title)}</td>
+                  <td>${esc(member)}</td>
+                  <td class="debit">${b.type === 'debit' ? b.amount.toFixed(2) : ''}</td>
+                  ${hasCredit ? `<td class="credit">${b.type === 'credit' ? b.amount.toFixed(2) : ''}</td>` : ''}
+                  <td>${combineBillNote(b)}</td>
+                  ${tickCell}
+                </tr>`;
+              })
+              .join('');
+
+            const subtotalCells = hasCredit
+              ? `<td colspan="4" class="subtotal-label">${esc(groupName)} subtotal</td>
+                 <td class="subtotal-num">${gDebit.toFixed(2)}</td>
+                 <td class="subtotal-num">${gCredit.toFixed(2)}</td>
+                 <td colspan="2" class="subtotal-blank"></td>`
+              : `<td colspan="4" class="subtotal-label">${esc(groupName)} subtotal</td>
+                 <td class="subtotal-num">${gDebit.toFixed(2)}</td>
+                 <td colspan="2" class="subtotal-blank"></td>`;
+
+            return `<table class="section-head" cellspacing="0" cellpadding="0" width="100%">
+              <tr>
+                <td colspan="4" class="branch-name">${esc(groupName)}</td>
+                <td colspan="${totalCols - 4}" class="branch-meta">${esc(metaText)}</td>
+              </tr>
+            </table>
+            <table class="grid" cellspacing="0" cellpadding="0" width="100%">
+              <tr>
+                <th style="width:32px">#</th>
+                <th style="width:82px">Date</th>
+                <th style="width:170px">Bill Name</th>
+                <th style="width:130px">Member</th>
+                <th style="width:92px;text-align:right">Debit</th>
+                ${hasCredit ? '<th style="width:92px;text-align:right">Credit</th>' : ''}
+                <th style="width:170px">Notes</th>
+                <th style="width:34px;text-align:center">&#10003;</th>
+              </tr>
+              ${rowsHtml}
+              <tr>${subtotalCells}</tr>
+            </table>
+            <table cellspacing="0" cellpadding="0"><tr><td style="height:8px;border:none;"></td></tr></table>`;
+          })
+          .join('');
+
+  const grandTotalValue = hasCredit ? `${esc(currency)} ${net.toFixed(2)}` : totalDebit.toFixed(2);
+  const grandTotalRow = hasCredit
+    ? `<tr class="grand-total">
+         <td colspan="${totalCols - 2}" class="grand-label">GRAND TOTAL</td>
+         <td colspan="2" class="grand-num">${grandTotalValue}</td>
+       </tr>`
+    : `<tr class="grand-total">
+         <td colspan="4" class="grand-label">GRAND TOTAL</td>
+         <td class="grand-num" style="mso-number-format:'#,##0.00';">${totalDebit.toFixed(2)}</td>
+         <td colspan="2" class="grand-blank"></td>
+       </tr>`;
+
+  const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<!--[if gte mso 9]>
+<xml>
+  <x:ExcelWorkbook>
+    <x:ExcelWorksheets>
+      <x:ExcelWorksheet>
+        <x:Name>Bills Report</x:Name>
+        <x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions>
+      </x:ExcelWorksheet>
+    </x:ExcelWorksheets>
+  </x:ExcelWorkbook>
+</xml>
+<![endif]-->
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #181818; background: #FFFFFF; font-size: 11px; }
+  table { border-collapse: collapse; }
+  .header-period { font-size: 12px; font-weight: normal; color: #181818; padding: 3px 2px; border: none; }
+  .header-balance { font-size: 10.5px; color: #5F5F5F; padding: 2px 2px 8px 2px; border-bottom: 1px solid #5A5A5A; }
+  .key-heading { font-size: 12.5px; font-weight: bold; color: #181818; padding: 10px 2px 4px 2px; border: none; }
+  .key-cell { border: 1px solid #5A5A5A; background: #FFFFFF; font-weight: bold; font-size: 11px; padding: 6px 8px; }
+  .key-net { border: 1px solid #5A5A5A; background: #FFE46B; font-weight: bold; font-size: 11px; padding: 6px 8px; }
+  .branch-name { font-size: 11.5px; font-weight: bold; color: #181818; padding: 6px 2px 3px 2px; border: none; }
+  .branch-meta { font-size: 10.5px; color: #181818; text-align: right; padding: 6px 2px 3px 2px; border: none; }
+  .grid th { background: #F0F0F0; color: #181818; font-weight: bold; font-size: 10.5px; padding: 5px 6px; border: 1px solid #C3C3C3; text-align: left; }
+  .grid td { background: #FFFFFF; color: #181818; font-size: 10.5px; padding: 4px 6px; border: 1px solid #C3C3C3; vertical-align: top; }
+  .grid td.idx { text-align: left; width: 32px; }
+  .grid td.date { white-space: nowrap; mso-number-format:"@"; }
+  .grid td.debit { text-align: right; color: #C02020; font-weight: bold; white-space: nowrap; mso-number-format:"#,##0.00"; }
+  .grid td.credit { text-align: right; color: #15803D; font-weight: bold; white-space: nowrap; mso-number-format:"#,##0.00"; }
+  .grid td.tick { text-align: center; vertical-align: middle; font-size: 12px; color: #15803D; width: 34px; }
+  .grid td.subtotal-label { border: none; font-weight: bold; font-size: 10.5px; padding: 5px 6px; color: #181818; }
+  .grid td.subtotal-num { border: none; font-weight: bold; font-size: 10.5px; padding: 5px 6px; text-align: right; color: #181818; mso-number-format:"#,##0.00"; }
+  .grid td.subtotal-blank { border: none; }
+  .grand-total td { background: #FFE46B; border: 1px solid #C3C3C3; font-weight: bold; font-size: 11px; padding: 6px; color: #181818; }
+  .grand-label { text-align: left; }
+  .grand-num { text-align: right; }
+  .footer { font-size: 9.5px; color: #5F5F5F; padding-top: 10px; border: none; }
+</style>
+</head>
+<body>
+  <table cellspacing="0" cellpadding="0" width="100%">
+    <tr><td colspan="${totalCols}" class="header-period">Period: ${esc(periodLabel)} - ${esc(accountName)}</td></tr>
+    <tr><td colspan="${totalCols}" class="header-balance">Balance : ${esc(currency)} ${esc(formatNumber(Math.abs(net)))}</td></tr>
+    <tr><td colspan="${totalCols}" class="key-heading">Key Totals</td></tr>
+  </table>
+  <table cellspacing="0" cellpadding="0" width="100%">
     <tr>
-      <th>Total Debit (${esc(currency)})</th>
-      <th>Total Credit (${esc(currency)})</th>
-      <th>Net Balance (${esc(currency)})</th>
-      <th>Entries</th>
+      <td colspan="2" class="key-cell">Debit &nbsp; ${esc(currency)} ${esc(formatNumber(totalDebit))}</td>
+      <td colspan="${hasCredit ? 3 : 2}" class="key-cell">${hasCredit ? `Credit &nbsp; ${esc(currency)} ${esc(formatNumber(totalCredit))}` : '&nbsp;'}</td>
+      <td colspan="${hasCredit ? 3 : 3}" class="key-net">Net &nbsp; ${esc(currency)} ${esc(formatNumber(net))}</td>
     </tr>
-    <tr>
-      <td class="debit">${totalDebit.toFixed(2)}</td>
-      <td class="credit">${totalCredit.toFixed(2)}</td>
-      <td class="${net >= 0 ? 'credit' : 'debit'}">${net.toFixed(2)}</td>
-      <td class="num">${bills.length}</td>
-    </tr>
-  </table>`;
+  </table>
+  <table cellspacing="0" cellpadding="0"><tr><td style="height:10px;border:none;"></td></tr></table>
+  ${groupHtml}
+  <table cellspacing="0" cellpadding="0" width="100%">
+    ${grandTotalRow}
+  </table>
+  <table cellspacing="0" cellpadding="0" width="100%">
+    <tr><td colspan="${totalCols}" class="footer">Generated ${esc(formatGeneratedTimestamp())}</td></tr>
+  </table>
+</body>
+</html>`;
 
-  const rows = bills
-    .map(
-      (b) => `<tr>
-      <td>${esc(b.date)}</td>
-      <td>${esc(b.time)}</td>
-      <td>${esc(b.title)}</td>
-      <td>${esc(b.category)}</td>
-      <td>${esc(b.reference)}</td>
-      <td class="debit">${b.type === 'debit' ? b.amount.toFixed(2) : ''}</td>
-      <td class="credit">${b.type === 'credit' ? b.amount.toFixed(2) : ''}</td>
-    </tr>`
-    )
-    .join('');
-
-  const table = `<table cellspacing="0" cellpadding="4" width="100%">
-    <tr>
-      <th>Date</th><th>Time</th><th>Particulars</th><th>Category</th><th>Reference</th>
-      <th style="text-align:right">Debit (${esc(currency)})</th>
-      <th style="text-align:right">Credit (${esc(currency)})</th>
-    </tr>
-    ${rows || '<tr><td colspan="7">No bill entries for this period.</td></tr>'}
-    <tr class="total">
-      <td colspan="5">Totals</td>
-      <td class="debit">${totalDebit.toFixed(2)}</td>
-      <td class="credit">${totalCredit.toFixed(2)}</td>
-    </tr>
-  </table>`;
-
-  downloadXls(
-    `FlyBook_Bills_${periodSlug}.xls`,
-    'Daily Report',
-    'Bills Report (Debit & Credit)',
-    periodLabel,
-    summary,
-    table
-  );
+  triggerXlsDownload(`FlyBook_Bills_Report_${periodSlug.replace(/[^a-zA-Z0-9_-]/g, '_')}.xls`, html);
 }
 
 export function exportCoinsExcel(

@@ -46,10 +46,12 @@
         "time": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
         "type": { "type": "string", "enum": ["debit", "credit"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "memberName": { "type": "string", "maxLength": 100 },
         "category": { "type": "string", "maxLength": 60 },
         "amount": { "type": "number" },
         "reference": { "type": "string", "maxLength": 80 },
         "note": { "type": "string", "maxLength": 500 },
+        "checked": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -162,6 +162,7 @@ export interface BillEntry {
   amount: number;
   reference: string;
   note: string;
+  checked?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

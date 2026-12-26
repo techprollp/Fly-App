@@ -35,6 +35,439 @@
   }
 }
 
+/* Modern smooth button & touch interaction system */
+@keyframes fb-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fb-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fb-sheet-up {
+  from {
+    opacity: 0.6;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fb-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fb-press-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.32);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(37, 99, 235, 0);
+  }
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-image 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active {
+    transform: scale(0.955);
+    transition-duration: 75ms;
+  }
+
+  button:focus-visible,
+  [role="button"]:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.38);
+  }
+
+  /* Modern primary navy button color & tactile elevation */
+  button[class*="bg-[#1B2A4A]"]:not(:disabled) {
+    background-image: linear-gradient(135deg, #243b6b 0%, #1b2a4a 55%, #131f38 100%);
+    box-shadow: 0 2px 6px -1px rgba(27, 42, 74, 0.25), 0 1px 2px rgba(27, 42, 74, 0.14);
+  }
+
+  button[class*="bg-[#1B2A4A]"]:not(:disabled):hover {
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px -6px rgba(27, 42, 74, 0.42), 0 2px 6px -1px rgba(27, 42, 74, 0.22);
+  }
+
+  button[class*="bg-[#1B2A4A]"]:not(:disabled):active {
+    transform: translateY(0) scale(0.96);
+    filter: brightness(0.96);
+    box-shadow: 0 1px 3px rgba(27, 42, 74, 0.28);
+  }
+
+  /* Modern emerald success button color & tactile elevation */
+  button[class*="bg-[#15803D]"]:not(:disabled) {
+    background-image: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+    box-shadow: 0 2px 6px -1px rgba(21, 128, 61, 0.28);
+  }
+
+  button[class*="bg-[#15803D]"]:not(:disabled):hover {
+    filter: brightness(1.07);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 16px -6px rgba(21, 128, 61, 0.45);
+  }
+
+  button[class*="bg-[#15803D]"]:not(:disabled):active {
+    transform: translateY(0) scale(0.96);
+    filter: brightness(0.96);
+  }
+
+  /* Modern crimson danger button color & tactile elevation */
+  button[class*="bg-[#B91C1C]"]:not(:disabled) {
+    background-image: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+    box-shadow: 0 2px 6px -1px rgba(185, 28, 28, 0.28);
+  }
+
+  button[class*="bg-[#B91C1C]"]:not(:disabled):hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 16px -6px rgba(185, 28, 28, 0.45);
+  }
+
+  button[class*="bg-[#B91C1C]"]:not(:disabled):active {
+    transform: translateY(0) scale(0.96);
+    filter: brightness(0.96);
+  }
+
+  /* Subtle modern lift on outlined secondary action buttons */
+  button[class*="border-"]:not([class*="bg-[#"]):not(:disabled):hover {
+    box-shadow: 0 4px 10px -4px rgba(15, 23, 42, 0.14);
+  }
+
+  .dark button[class*="border-"]:not([class*="bg-[#"]):not(:disabled):hover {
+    box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+  }
+
+  button[class*="border-"]:not([class*="bg-[#"]):not(:disabled):active {
+    animation: fb-press-ring 260ms ease-out;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.fb-backdrop-in {
+  animation: fb-fade-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fb-modal-in {
+  animation: fb-sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 640px) {
+  .fb-modal-in {
+    animation: fb-pop-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.fb-sheet-in {
+  animation: fb-sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fb-page-enter {
+  animation: fb-page-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Slow top-and-bottom inward fill animations for PDF (full black) and Excel (full green) buttons */
+.fb-btn-pdf,
+.fb-btn-excel {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    color 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.fb-btn-pdf::before,
+.fb-btn-pdf::after,
+.fb-btn-excel::before,
+.fb-btn-excel::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 52%;
+  z-index: -1;
+  pointer-events: none;
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.fb-btn-pdf::before,
+.fb-btn-excel::before {
+  top: 0;
+  transform-origin: top center;
+  transform: scaleY(0);
+}
+
+.fb-btn-pdf::after,
+.fb-btn-excel::after {
+  bottom: 0;
+  transform-origin: bottom center;
+  transform: scaleY(0);
+}
+
+.fb-btn-pdf::before,
+.fb-btn-pdf::after {
+  background: #000000;
+}
+
+.fb-btn-excel::before,
+.fb-btn-excel::after {
+  background: #15803d;
+}
+
+.fb-btn-pdf:not(:disabled):hover,
+.fb-btn-pdf:not(:disabled):focus-visible,
+.fb-btn-pdf:not(:disabled):active {
+  color: #ffffff !important;
+  border-color: #000000 !important;
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.45) !important;
+}
+
+.fb-btn-excel:not(:disabled):hover,
+.fb-btn-excel:not(:disabled):focus-visible,
+.fb-btn-excel:not(:disabled):active {
+  color: #ffffff !important;
+  border-color: #15803d !important;
+  box-shadow: 0 8px 20px -6px rgba(21, 128, 61, 0.45) !important;
+}
+
+.fb-btn-pdf:not(:disabled):hover::before,
+.fb-btn-pdf:not(:disabled):hover::after,
+.fb-btn-pdf:not(:disabled):focus-visible::before,
+.fb-btn-pdf:not(:disabled):focus-visible::after,
+.fb-btn-pdf:not(:disabled):active::before,
+.fb-btn-pdf:not(:disabled):active::after,
+.fb-btn-excel:not(:disabled):hover::before,
+.fb-btn-excel:not(:disabled):hover::after,
+.fb-btn-excel:not(:disabled):focus-visible::before,
+.fb-btn-excel:not(:disabled):focus-visible::after,
+.fb-btn-excel:not(:disabled):active::before,
+.fb-btn-excel:not(:disabled):active::after {
+  transform: scaleY(1);
+}
+
+/* Ensure solid Complete Daily PDF button keeps black wipe instead of navy filter lift */
+button.fb-btn-pdf[class*="bg-[#1B2A4A]"]:not(:disabled):hover {
+  filter: none;
+}
+
+/* Slow black color wash-in / wash-out animation for all Add buttons */
+.fb-btn-add {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.fb-btn-add::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  background: #000000;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: center;
+  transition:
+    opacity 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.fb-btn-add:not(:disabled):hover,
+.fb-btn-add:not(:disabled):focus-visible,
+.fb-btn-add:not(:disabled):active {
+  filter: none !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.5) !important;
+}
+
+.fb-btn-add:not(:disabled):hover::before,
+.fb-btn-add:not(:disabled):focus-visible::before,
+.fb-btn-add:not(:disabled):active::before {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Dark mode: separate high-contrast animation colors */
+.dark .fb-btn-pdf::before,
+.dark .fb-btn-pdf::after {
+  background: #ffffff;
+}
+
+.dark .fb-btn-pdf:not(:disabled):hover,
+.dark .fb-btn-pdf:not(:disabled):focus-visible,
+.dark .fb-btn-pdf:not(:disabled):active {
+  color: #0f172a !important;
+  border-color: #ffffff !important;
+  box-shadow: 0 8px 22px -6px rgba(255, 255, 255, 0.35) !important;
+}
+
+.dark .fb-btn-excel::before,
+.dark .fb-btn-excel::after {
+  background: #10b981;
+}
+
+.dark .fb-btn-excel:not(:disabled):hover,
+.dark .fb-btn-excel:not(:disabled):focus-visible,
+.dark .fb-btn-excel:not(:disabled):active {
+  color: #052e16 !important;
+  border-color: #10b981 !important;
+  box-shadow: 0 8px 22px -6px rgba(16, 185, 129, 0.5) !important;
+}
+
+.dark .fb-btn-add::before {
+  background: #2563eb;
+}
+
+.dark .fb-btn-add:not(:disabled):hover,
+.dark .fb-btn-add:not(:disabled):focus-visible,
+.dark .fb-btn-add:not(:disabled):active {
+  color: #ffffff !important;
+  box-shadow: 0 8px 22px -6px rgba(37, 99, 235, 0.55) !important;
+}
+
+/* Special Logout button exit animation (light: crimson, dark: glowing rose) */
+.fb-btn-logout {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    color 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.fb-btn-logout::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.fb-btn-logout::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -70%;
+  width: 45%;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: skewX(-22deg) translateX(0);
+  opacity: 0;
+  transition:
+    transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+
+.fb-btn-logout svg {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fb-btn-logout:not(:disabled):hover,
+.fb-btn-logout:not(:disabled):focus-visible,
+.fb-btn-logout:not(:disabled):active {
+  color: #ffffff !important;
+  border-color: #b91c1c !important;
+  box-shadow: 0 8px 20px -6px rgba(220, 38, 38, 0.5) !important;
+}
+
+.fb-btn-logout:not(:disabled):hover::before,
+.fb-btn-logout:not(:disabled):focus-visible::before,
+.fb-btn-logout:not(:disabled):active::before {
+  transform: scaleX(1);
+}
+
+.fb-btn-logout:not(:disabled):hover::after,
+.fb-btn-logout:not(:disabled):focus-visible::after,
+.fb-btn-logout:not(:disabled):active::after {
+  opacity: 1;
+  transform: skewX(-22deg) translateX(460%);
+}
+
+.fb-btn-logout:not(:disabled):hover svg,
+.fb-btn-logout:not(:disabled):focus-visible svg,
+.fb-btn-logout:not(:disabled):active svg {
+  transform: translateX(3px);
+}
+
+/* Dark mode: vibrant rose/coral sweep with glowing aura */
+.dark .fb-btn-logout::before {
+  background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%);
+}
+
+.dark .fb-btn-logout:not(:disabled):hover,
+.dark .fb-btn-logout:not(:disabled):focus-visible,
+.dark .fb-btn-logout:not(:disabled):active {
+  color: #ffffff !important;
+  border-color: #fb7185 !important;
+  box-shadow: 0 8px 24px -4px rgba(244, 63, 94, 0.6) !important;
+}
+
 /* Smooth reduced-motion support */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

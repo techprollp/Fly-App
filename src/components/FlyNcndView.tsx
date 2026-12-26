@@ -9,7 +9,7 @@ import {
   type NcndSettlementEntry,
 } from '../types/flybook';
 import { formatMoney, formatNumber, getCurrentTimeHM, getTodayKey } from '../lib/dateUtils';
-import { createBill, saveNcndSettlement } from '../lib/flybookService';
+import { createBill, saveNcndSettlement, toggleBillChecked } from '../lib/flybookService';
 import { exportNcndPdf } from '../lib/pdfExport';
 import { DayLockBanner } from './DayLockBanner';
 import { EntryModal } from './EntryModal';
@@ -54,6 +54,7 @@ export const FlyNcndView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Add Fly NCND Bill modal state
   const [addOpen, setAddOpen] = useState(false);
@@ -238,6 +239,19 @@ export const FlyNcndView: React.FC<Props> = ({
     }
   };
 
+  const handleToggleChecked = async (bill: BillEntry) => {
+    if (!isDayOpen || togglingId === bill.id) return;
+    setTogglingId(bill.id);
+    setError(null);
+    try {
+      await toggleBillChecked(uid, bill.id, !bill.checked, dualDbEnabled);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update bill tick.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {!isDayOpen && <DayLockBanner dateKey={selectedDate} onOpenDayPage={onOpenDayPage} />}
@@ -337,7 +351,7 @@ export const FlyNcndView: React.FC<Props> = ({
                   currency
                 )
               }
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+              className="fb-btn-pdf inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 whitespace-nowrap cursor-pointer"
             >
               <FileDown className="h-3.5 w-3.5" /> PDF
             </button>
@@ -345,7 +359,7 @@ export const FlyNcndView: React.FC<Props> = ({
               type="button"
               disabled={!isDayOpen}
               onClick={openAddModal}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="fb-btn-add inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               Add Fly NCND
@@ -379,7 +393,7 @@ export const FlyNcndView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={openAddModal}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+                  className="fb-btn-add inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] text-white text-xs font-medium cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                   Add Fly NCND
@@ -394,6 +408,9 @@ export const FlyNcndView: React.FC<Props> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#1B2A4A] text-white text-xs font-semibold">
+                    <th className="py-3 px-4 w-12 text-center" aria-label="Tick">
+                      <Check className="h-3.5 w-3.5 mx-auto" />
+                    </th>
                     <th className="py-3 px-4">Date</th>
                     <th className="py-3 px-4">AWB No.</th>
                     <th className="py-3 px-4">Bill Particulars</th>
@@ -407,6 +424,23 @@ export const FlyNcndView: React.FC<Props> = ({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                   {filtered.map((row) => (
                     <tr key={row.bill.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 text-center">
+                        <button
+                          type="button"
+                          disabled={!isDayOpen || togglingId === row.bill.id}
+                          onClick={() => handleToggleChecked(row.bill)}
+                          aria-pressed={Boolean(row.bill.checked)}
+                          aria-label={row.bill.checked ? 'Uncheck bill' : 'Mark bill checked'}
+                          title={row.bill.checked ? 'Checked (shown in PDF & Excel)' : 'Click to tick'}
+                          className={`inline-flex items-center justify-center h-6 w-6 rounded-md border transition-colors cursor-pointer disabled:opacity-40 ${
+                            row.bill.checked
+                              ? 'bg-[#15803D] border-[#15803D] text-white'
+                              : 'border-slate-300 dark:border-slate-600 text-transparent hover:border-[#15803D]'
+                          }`}
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                        </button>
+                      </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {row.bill.date}
                       </td>
@@ -475,20 +509,36 @@ export const FlyNcndView: React.FC<Props> = ({
               {filtered.map((row) => (
                 <div key={row.bill.id} className="p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-medium text-sm text-slate-900 dark:text-slate-100 truncate">
-                        {row.bill.title}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {row.bill.date} · {row.status === 'received' ? 'Received' : row.status === 'partial' ? 'Partial' : 'Pending'}
-                        {row.bill.memberName ? ` · ${row.bill.memberName}` : ''}
-                        {row.bill.category ? ` · ${row.bill.category}` : ''}
-                      </p>
-                      {row.bill.reference && (
-                        <p className="text-xs font-mono font-semibold text-[#1B2A4A] dark:text-sky-300 mt-0.5">
-                          AWB: {row.bill.reference}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        disabled={!isDayOpen || togglingId === row.bill.id}
+                        onClick={() => handleToggleChecked(row.bill)}
+                        aria-pressed={Boolean(row.bill.checked)}
+                        aria-label={row.bill.checked ? 'Uncheck bill' : 'Mark bill checked'}
+                        className={`mt-0.5 shrink-0 inline-flex items-center justify-center h-6 w-6 rounded-md border transition-colors cursor-pointer disabled:opacity-40 ${
+                          row.bill.checked
+                            ? 'bg-[#15803D] border-[#15803D] text-white'
+                            : 'border-slate-300 dark:border-slate-600 text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      </button>
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm text-slate-900 dark:text-slate-100 truncate">
+                          {row.bill.title}
                         </p>
-                      )}
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {row.bill.date} · {row.status === 'received' ? 'Received' : row.status === 'partial' ? 'Partial' : 'Pending'}
+                          {row.bill.memberName ? ` · ${row.bill.memberName}` : ''}
+                          {row.bill.category ? ` · ${row.bill.category}` : ''}
+                        </p>
+                        {row.bill.reference && (
+                          <p className="text-xs font-mono font-semibold text-[#1B2A4A] dark:text-sky-300 mt-0.5">
+                            AWB: {row.bill.reference}
+                          </p>
+                        )}
+                      </div>
                     </div>
                     <p className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 shrink-0">
                       {formatNumber(row.bill.amount)}
@@ -650,14 +700,7 @@ export const FlyNcndView: React.FC<Props> = ({
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setAddOpen(false)}
-              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
-            >
-              Close
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="submit"
               disabled={!isDayOpen || saving}
@@ -665,6 +708,13 @@ export const FlyNcndView: React.FC<Props> = ({
             >
               <Plus className="h-4 w-4" />
               {saving ? 'Saving...' : 'Save Fly NCND'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddOpen(false)}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Close
             </button>
           </div>
         </form>
@@ -740,20 +790,20 @@ export const FlyNcndView: React.FC<Props> = ({
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setActiveBill(null)}
-                className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
-              >
-                Cancel
-              </button>
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="submit"
                 disabled={saving}
                 className="min-h-[40px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
               >
                 {saving ? 'Saving...' : 'Save Payment'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveBill(null)}
+                className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
               </button>
             </div>
           </form>

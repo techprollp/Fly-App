@@ -254,7 +254,7 @@ export const NotesTasksView: React.FC<Props> = ({
           <button
             type="submit"
             disabled={!isDayOpen || saving}
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] disabled:opacity-50 text-white text-sm font-medium px-5 transition-colors cursor-pointer"
+            className="fb-btn-add inline-flex items-center justify-center gap-2 min-h-[42px] rounded-lg bg-[#1B2A4A] disabled:opacity-50 text-white text-sm font-medium px-5 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>{saving ? 'Saving...' : editingId ? 'Update' : isTask ? 'Add Task' : 'Save Note'}</span>

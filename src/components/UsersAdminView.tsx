@@ -258,7 +258,7 @@ export const UsersAdminView: React.FC<Props> = ({ currentUser }) => {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 min-h-[42px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
+            className="fb-btn-add inline-flex items-center gap-2 min-h-[42px] px-5 rounded-lg bg-[#1B2A4A] text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             {saving ? 'Creating...' : 'Create User'}

@@ -166,7 +166,7 @@ export const MembersView: React.FC<Props> = ({
             <button
               type="button"
               onClick={openAddModal}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="fb-btn-add inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#1B2A4A] text-white text-xs font-medium whitespace-nowrap cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               Add Member
@@ -187,7 +187,7 @@ export const MembersView: React.FC<Props> = ({
             <button
               type="button"
               onClick={openAddModal}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer"
+              className="fb-btn-add inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[#1B2A4A] text-white text-xs font-medium cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               Add Member
@@ -327,14 +327,7 @@ export const MembersView: React.FC<Props> = ({
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={closeModal}
-              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
-            >
-              Close
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="submit"
               disabled={saving}
@@ -342,6 +335,13 @@ export const MembersView: React.FC<Props> = ({
             >
               <Plus className="h-4 w-4" />
               <span>{saving ? 'Saving...' : editingMember ? 'Update Member' : 'Save Member'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={closeModal}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Close
             </button>
           </div>
         </form>

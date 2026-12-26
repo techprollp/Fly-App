@@ -69,6 +69,7 @@ export interface BillInput {
   amount: number;
   reference: string;
   note: string;
+  checked?: boolean;
 }
 
 export async function createBill(uid: string, input: BillInput, dualDb: boolean): Promise<string> {
@@ -91,6 +92,7 @@ export async function createBill(uid: string, input: BillInput, dualDb: boolean)
     amount,
     reference: clampStr(input.reference, FIELD_LIMITS.REFERENCE_MAX),
     note: clampStr(input.note, FIELD_LIMITS.BILL_NOTE_MAX),
+    checked: Boolean(input.checked),
   };
 
   try {
@@ -144,6 +146,7 @@ export async function updateBill(uid: string, id: string, input: BillInput, dual
     amount,
     reference: clampStr(input.reference, FIELD_LIMITS.REFERENCE_MAX),
     note: clampStr(input.note, FIELD_LIMITS.BILL_NOTE_MAX),
+    ...(input.checked !== undefined ? { checked: Boolean(input.checked) } : {}),
   };
 
   try {
@@ -170,6 +173,23 @@ export async function updateBill(uid: string, id: string, input: BillInput, dual
     }
     await batch.commit();
     void mirrorPut(dualDb, 'bills', id, { id, ...payload }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsBills/${id}`);
+  }
+}
+
+export async function toggleBillChecked(
+  _uid: string,
+  id: string,
+  checked: boolean,
+  dualDb: boolean
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'wsBills', id), {
+      checked: Boolean(checked),
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'bills', id, { id, checked: Boolean(checked) }, 'update');
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `wsBills/${id}`);
   }

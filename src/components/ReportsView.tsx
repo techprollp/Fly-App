@@ -289,7 +289,7 @@ export const ReportsView: React.FC<Props> = ({
                   currency
                 )
               }
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-xs font-medium cursor-pointer whitespace-nowrap"
+              className="fb-btn-pdf inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B2A4A] text-white text-xs font-medium cursor-pointer whitespace-nowrap"
             >
               <FileDown className="h-3.5 w-3.5" />
               Complete Daily PDF
@@ -311,7 +311,7 @@ export const ReportsView: React.FC<Props> = ({
               title: 'Daily Bills Report',
               meta: `${scopedBills.length} entries · Debit & Credit`,
               onPdf: () => exportBillsPdf(scopedBills, periodLabel, periodSlug, accountName, currency),
-              onExcel: () => exportBillsExcel(scopedBills, periodLabel, periodSlug, currency),
+              onExcel: () => exportBillsExcel(scopedBills, periodLabel, periodSlug, currency, accountName),
             },
             {
               title: 'Daily Coins Report',
@@ -344,7 +344,7 @@ export const ReportsView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={row.onPdf}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  className="fb-btn-pdf inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 cursor-pointer whitespace-nowrap"
                 >
                   <FileDown className="h-3.5 w-3.5" />
                   PDF
@@ -352,7 +352,7 @@ export const ReportsView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={row.onExcel}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs font-medium text-[#15803D] dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 cursor-pointer whitespace-nowrap"
+                  className="fb-btn-excel inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs font-medium text-[#15803D] dark:text-emerald-300 cursor-pointer whitespace-nowrap"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   Excel (.xls)

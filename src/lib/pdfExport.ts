@@ -248,6 +248,44 @@ function combineBillNote(bill: BillEntry): string {
   return ref || note || '-';
 }
 
+// Draws a crisp vector checkmark (or green rounded tick badge matching ✅) inside a table cell
+function drawTickBadge(doc: jsPDF, x: number, y: number, w: number, h: number, filled: boolean): void {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  if (filled) {
+    const size = 3.6;
+    doc.setFillColor(...CREDIT_GREEN);
+    doc.roundedRect(cx - size / 2, cy - size / 2, size, size, 0.7, 0.7, 'F');
+    doc.setDrawColor(...WHITE);
+    doc.setLineWidth(0.5);
+    doc.setLineCap('round');
+    doc.setLineJoin('round');
+    doc.lines(
+      [
+        [0.85, 0.85],
+        [1.55, -1.75],
+      ],
+      cx - 1.15,
+      cy + 0.05
+    );
+  } else {
+    doc.setDrawColor(...TEXT_DARK);
+    doc.setLineWidth(0.4);
+    doc.setLineCap('round');
+    doc.setLineJoin('round');
+    doc.lines(
+      [
+        [0.8, 0.8],
+        [1.5, -1.65],
+      ],
+      cx - 1.1,
+      cy + 0.1
+    );
+  }
+  doc.setLineCap('butt');
+  doc.setLineJoin('miter');
+}
+
 export function exportBillsPdf(
   bills: BillEntry[],
   periodLabel: string,
@@ -302,14 +340,16 @@ export function exportBillsPdf(
     return a.localeCompare(b);
   });
 
-  // Fixed proportional widths summing to 186mm
+  // Fixed proportional widths summing to 186mm (with narrow tick column right of Notes)
+  const tickColW = 8;
   const colWidths = hasCredit
-    ? { idx: 8, date: 19, title: 43, cat: 30, debit: 22, credit: 22, notes: contentW - 144 }
-    : { idx: 8, date: 20, title: 46, cat: 34, debit: 24, credit: 0, notes: contentW - 132 };
+    ? { idx: 8, date: 19, title: 40, cat: 28, debit: 21, credit: 21, notes: contentW - 137 - tickColW, tick: tickColW }
+    : { idx: 8, date: 20, title: 44, cat: 32, debit: 23, credit: 0, notes: contentW - 127 - tickColW, tick: tickColW };
 
   const debitRightX =
     MARGIN_X + colWidths.idx + colWidths.date + colWidths.title + colWidths.cat + colWidths.debit - 2;
   const creditRightX = debitRightX + colWidths.credit;
+  const tickColIdx = hasCredit ? 7 : 6;
 
   let rowNum = 1;
   sortedGroups.forEach(([groupName, groupBills]) => {
@@ -325,8 +365,8 @@ export function exportBillsPdf(
     const tableStartY = drawSectionHeading(doc, y, groupName, rightMeta);
 
     const head = hasCredit
-      ? [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Credit', 'Notes']]
-      : [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Notes']];
+      ? [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Credit', 'Notes', '']]
+      : [['#', 'Date', 'Bill Name', 'Member', 'Debit', 'Notes', '']];
 
     const body = groupBills.map((b) => {
       const idxStr = String(rowNum++);
@@ -341,6 +381,7 @@ export function exportBillsPdf(
         base.push(b.type === 'credit' ? formatNumber(b.amount) : '');
       }
       base.push(combineBillNote(b));
+      base.push('');
       return base;
     });
 
@@ -358,6 +399,7 @@ export function exportBillsPdf(
             4: { cellWidth: colWidths.debit, halign: 'right', textColor: DEBIT_RED, fontStyle: 'bold' },
             5: { cellWidth: colWidths.credit, halign: 'right', textColor: CREDIT_GREEN, fontStyle: 'bold' },
             6: { cellWidth: colWidths.notes },
+            7: { cellWidth: colWidths.tick, halign: 'center' },
           }
         : {
             0: { cellWidth: colWidths.idx },
@@ -366,7 +408,19 @@ export function exportBillsPdf(
             3: { cellWidth: colWidths.cat },
             4: { cellWidth: colWidths.debit, halign: 'right', textColor: DEBIT_RED, fontStyle: 'bold' },
             5: { cellWidth: colWidths.notes },
+            6: { cellWidth: colWidths.tick, halign: 'center' },
           },
+      didDrawCell: (data) => {
+        if (data.column.index !== tickColIdx) return;
+        if (data.section === 'head') {
+          drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, false);
+        } else if (data.section === 'body') {
+          const bill = groupBills[data.row.index];
+          if (bill?.checked) {
+            drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, true);
+          }
+        }
+      },
     });
 
     y = getLastTableY(doc, tableStartY + 12);
@@ -608,12 +662,13 @@ export function exportFullDailyPdf(
     '1. Daily Bills',
     `Debit ${formatNumber(totalDebit)}${hasCredit ? ` | Credit ${formatNumber(totalCredit)}` : ''}`
   );
+  const dailyTickIdx = hasCredit ? 7 : 6;
   autoTable(doc, {
     ...baseTableOptions,
     startY: y,
     head: hasCredit
-      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes']]
-      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']],
+      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes', '']]
+      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes', '']],
     body:
       bills.length > 0
         ? bills.map((b, idx) => {
@@ -626,21 +681,32 @@ export function exportFullDailyPdf(
             ];
             if (hasCredit) row.push(b.type === 'credit' ? formatNumber(b.amount) : '');
             row.push(combineBillNote(b));
+            row.push('');
             return row;
           })
-        : [hasCredit ? ['-', '-', 'No bills recorded.', '-', '-', '-', '-'] : ['-', '-', 'No bills recorded.', '-', '-', '-']],
+        : [hasCredit ? ['-', '-', 'No bills recorded.', '-', '-', '-', '-', ''] : ['-', '-', 'No bills recorded.', '-', '-', '-', '']],
     columnStyles: hasCredit
       ? {
           0: { cellWidth: 8 },
           1: { cellWidth: 20 },
           4: { halign: 'right', cellWidth: 22, textColor: DEBIT_RED, fontStyle: 'bold' },
           5: { halign: 'right', cellWidth: 22, textColor: CREDIT_GREEN, fontStyle: 'bold' },
+          7: { cellWidth: 8, halign: 'center' },
         }
       : {
           0: { cellWidth: 8 },
           1: { cellWidth: 20 },
           4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
+          6: { cellWidth: 8, halign: 'center' },
         },
+    didDrawCell: (data) => {
+      if (data.column.index !== dailyTickIdx) return;
+      if (data.section === 'head') {
+        drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, false);
+      } else if (data.section === 'body' && bills[data.row.index]?.checked) {
+        drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, true);
+      }
+    },
   });
 
   y = getLastTableY(doc, y + 12) + 8;
@@ -802,12 +868,13 @@ export function exportAbove10kPdf(
     { label: 'Net', value: `${currency} ${formatNumber(net)}`, highlight: true },
   ]);
 
+  const aboveTickIdx = hasCredit ? 7 : 6;
   autoTable(doc, {
     ...baseTableOptions,
     startY: y,
     head: hasCredit
-      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes']]
-      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes']],
+      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes', '']]
+      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes', '']],
     body:
       bills.length > 0
         ? bills.map((b, idx) => {
@@ -820,21 +887,32 @@ export function exportAbove10kPdf(
             ];
             if (hasCredit) row.push(b.type === 'credit' ? formatNumber(b.amount) : '');
             row.push(combineBillNote(b));
+            row.push('');
             return row;
           })
-        : [hasCredit ? ['-', '-', 'No bills above threshold.', '-', '-', '-', '-'] : ['-', '-', 'No bills above threshold.', '-', '-', '-']],
+        : [hasCredit ? ['-', '-', 'No bills above threshold.', '-', '-', '-', '-', ''] : ['-', '-', 'No bills above threshold.', '-', '-', '-', '']],
     columnStyles: hasCredit
       ? {
           0: { cellWidth: 8 },
           1: { cellWidth: 20 },
           4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
           5: { halign: 'right', cellWidth: 24, textColor: CREDIT_GREEN, fontStyle: 'bold' },
+          7: { cellWidth: 8, halign: 'center' },
         }
       : {
           0: { cellWidth: 8 },
           1: { cellWidth: 20 },
           4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
+          6: { cellWidth: 8, halign: 'center' },
         },
+    didDrawCell: (data) => {
+      if (data.column.index !== aboveTickIdx) return;
+      if (data.section === 'head') {
+        drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, false);
+      } else if (data.section === 'body' && bills[data.row.index]?.checked) {
+        drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, true);
+      }
+    },
   });
 
   drawGrandTotalBar(
