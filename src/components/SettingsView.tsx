@@ -24,42 +24,17 @@ import {
 } from '../lib/secondaryMirror';
 import { downloadTextFile } from '../lib/markdownIO';
 import { buildSqlDump, parseSqlDump, restoreSqlDump, type ParsedSqlDump } from '../lib/sqlBackup';
+import {
+  DEFAULT_MYSQL_CONFIG,
+  fetchMysqlStatus,
+  mysqlPullToParsedSql,
+  pullDataFromMysql,
+  pushDataToMysql,
+  saveMysqlConfigMeta,
+  testMysqlConnection,
+  type MysqlConnectionConfig,
+} from '../lib/mysqlSync';
 import { PWAInstallButton } from './PWAInstallButton';
-
-interface MysqlDbConfig {
-  enabled: boolean;
-  host: string;
-  dbName: string;
-  user: string;
-  pass: string;
-}
-
-const MYSQL_CONFIG_STORAGE_KEY = 'flybook_mysql_config';
-
-const DEFAULT_MYSQL_CONFIG: MysqlDbConfig = {
-  enabled: true,
-  host: 'localhost',
-  dbName: 'flybook_db',
-  user: 'root',
-  pass: '',
-};
-
-function loadMysqlConfig(): MysqlDbConfig {
-  try {
-    const raw = localStorage.getItem(MYSQL_CONFIG_STORAGE_KEY);
-    if (!raw) return DEFAULT_MYSQL_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<MysqlDbConfig>;
-    return {
-      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
-      host: typeof parsed.host === 'string' && parsed.host.trim() ? parsed.host : 'localhost',
-      dbName: typeof parsed.dbName === 'string' && parsed.dbName.trim() ? parsed.dbName : 'flybook_db',
-      user: typeof parsed.user === 'string' ? parsed.user : 'root',
-      pass: typeof parsed.pass === 'string' ? parsed.pass : '',
-    };
-  } catch {
-    return DEFAULT_MYSQL_CONFIG;
-  }
-}
 
 function escapePhpSingleQuote(val: string): string {
   return String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -79,6 +54,14 @@ interface Props {
   ncndSettlements: NcndSettlementEntry[];
   members: MemberEntry[];
   above10k: Above10kEntry[];
+  mysqlConfig: MysqlConnectionConfig;
+  onChangeMysqlConfig: React.Dispatch<React.SetStateAction<MysqlConnectionConfig>>;
+  mysqlConnected: boolean;
+  onChangeMysqlConnected: (connected: boolean) => void;
+  lastMysqlSyncAt: string | null;
+  onChangeLastMysqlSyncAt: (ts: string | null) => void;
+  mysqlAutoSyncing: boolean;
+  mysqlAutoSyncError: string | null;
 }
 
 export const SettingsView: React.FC<Props> = ({
@@ -95,6 +78,14 @@ export const SettingsView: React.FC<Props> = ({
   ncndSettlements,
   members,
   above10k,
+  mysqlConfig,
+  onChangeMysqlConfig,
+  mysqlConnected,
+  onChangeMysqlConnected,
+  lastMysqlSyncAt,
+  onChangeLastMysqlSyncAt,
+  mysqlAutoSyncing,
+  mysqlAutoSyncError,
 }) => {
   const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
   const [currency, setCurrency] = useState<CurrencyCode>(profile?.currency ?? 'AED');
@@ -106,11 +97,15 @@ export const SettingsView: React.FC<Props> = ({
   const [mirrorStats, setMirrorStats] = useState<MirrorStats | null>(null);
   const [syncingMirror, setSyncingMirror] = useState(false);
 
-  // Second Database (MySQL) configuration state (stored locally only)
-  const [mysqlConfig, setMysqlConfig] = useState<MysqlDbConfig>(() => loadMysqlConfig());
+  // Second Database (MySQL) live sync UI state
   const [showMysqlPass, setShowMysqlPass] = useState(false);
   const [mysqlFeedback, setMysqlFeedback] = useState<string | null>(null);
+  const [mysqlError, setMysqlError] = useState<string | null>(null);
   const [mysqlCopied, setMysqlCopied] = useState(false);
+  const [mysqlServerEnv, setMysqlServerEnv] = useState(false);
+  const [testingMysql, setTestingMysql] = useState(false);
+  const [pushingMysql, setPushingMysql] = useState(false);
+  const [pullingMysql, setPullingMysql] = useState(false);
 
   // SQL Database Download / Upload state
   const sqlInputRef = useRef<HTMLInputElement | null>(null);
@@ -128,6 +123,19 @@ export const SettingsView: React.FC<Props> = ({
       setDualDbEnabled(profile.dualDbEnabled);
     }
   }, [profile]);
+
+  useEffect(() => {
+    fetchMysqlStatus()
+      .then((status) => {
+        if (status.ok && status.serverEnvConfigured) {
+          setMysqlServerEnv(true);
+          onChangeMysqlConnected(true);
+        }
+      })
+      .catch(() => {
+        // ignore if server status unavailable
+      });
+  }, [onChangeMysqlConnected]);
 
   const refreshStats = async () => {
     setMirrorStats(await getMirrorStats());
@@ -177,36 +185,124 @@ export const SettingsView: React.FC<Props> = ({
 
   const handleSaveMysqlConfig = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned: MysqlDbConfig = {
+    setMysqlError(null);
+    const cleaned: MysqlConnectionConfig = {
       enabled: mysqlConfig.enabled,
+      autoSync: mysqlConfig.autoSync,
       host: mysqlConfig.host.trim() || 'localhost',
+      port: Number.isInteger(Number(mysqlConfig.port)) && Number(mysqlConfig.port) > 0 ? Number(mysqlConfig.port) : 3306,
       dbName: mysqlConfig.dbName.trim() || 'flybook_db',
       user: mysqlConfig.user.trim(),
       pass: mysqlConfig.pass,
+      ssl: mysqlConfig.ssl,
     };
-    setMysqlConfig(cleaned);
-    try {
-      localStorage.setItem(MYSQL_CONFIG_STORAGE_KEY, JSON.stringify(cleaned));
-      setMysqlFeedback('Second database (MySQL) configuration saved on this device.');
-    } catch {
-      setMysqlFeedback('Unable to save configuration in browser storage.');
-    }
+    onChangeMysqlConfig(cleaned);
+    saveMysqlConfigMeta(cleaned);
+    setMysqlFeedback('MySQL connection settings saved (password kept in memory only).');
   };
 
   const handleResetMysqlConfig = () => {
-    setMysqlConfig(DEFAULT_MYSQL_CONFIG);
+    onChangeMysqlConfig(DEFAULT_MYSQL_CONFIG);
+    onChangeMysqlConnected(false);
+    saveMysqlConfigMeta(DEFAULT_MYSQL_CONFIG);
+    setMysqlError(null);
+    setMysqlFeedback('Reset to default MySQL settings (localhost:3306 / flybook_db / root).');
+  };
+
+  const handleTestMysql = async () => {
+    setTestingMysql(true);
+    setMysqlError(null);
+    setMysqlFeedback(null);
     try {
-      localStorage.setItem(MYSQL_CONFIG_STORAGE_KEY, JSON.stringify(DEFAULT_MYSQL_CONFIG));
-    } catch {
-      // ignore storage errors
+      saveMysqlConfigMeta(mysqlConfig);
+      const res = await testMysqlConnection(mysqlConfig);
+      if (!res.ok) {
+        onChangeMysqlConnected(false);
+        setMysqlError(res.error || 'Connection failed.');
+      } else {
+        onChangeMysqlConnected(true);
+        const total = Object.values(res.tableCounts || {}).reduce((s, v) => s + v, 0);
+        setMysqlFeedback(
+          `Connected to MySQL ${res.serverVersion || ''} (${res.database}). Tables ready · ${total} existing row(s).`
+        );
+      }
+    } catch (err) {
+      onChangeMysqlConnected(false);
+      setMysqlError(err instanceof Error ? err.message : 'Unable to test MySQL connection.');
+    } finally {
+      setTestingMysql(false);
     }
-    setMysqlFeedback('Reset to default MySQL settings (localhost / flybook_db / root).');
+  };
+
+  const handlePushToMysql = async () => {
+    setPushingMysql(true);
+    setMysqlError(null);
+    setMysqlFeedback(null);
+    try {
+      saveMysqlConfigMeta(mysqlConfig);
+      const res = await pushDataToMysql(mysqlConfig, {
+        bills,
+        coins,
+        members,
+        notes,
+        denominations,
+        dayStates,
+        ncndSettlements,
+        above10k,
+        currency,
+        dualDbEnabled,
+      });
+      if (!res.ok) {
+        setMysqlError(res.error || 'Sync to MySQL failed.');
+      } else {
+        onChangeMysqlConnected(true);
+        if (res.syncedAt) onChangeLastMysqlSyncAt(res.syncedAt);
+        setMysqlFeedback(
+          `Synced ${res.totalSynced ?? 0} record(s) directly into MySQL (${res.database}).`
+        );
+      }
+    } catch (err) {
+      setMysqlError(err instanceof Error ? err.message : 'Sync to MySQL failed.');
+    } finally {
+      setPushingMysql(false);
+    }
+  };
+
+  const handlePullFromMysql = async () => {
+    setPullingMysql(true);
+    setMysqlError(null);
+    setMysqlFeedback(null);
+    setSqlError(null);
+    try {
+      saveMysqlConfigMeta(mysqlConfig);
+      const res = await pullDataFromMysql(mysqlConfig);
+      if (!res.ok) {
+        setMysqlError(res.error || 'Pull from MySQL failed.');
+        return;
+      }
+      onChangeMysqlConnected(true);
+      const parsed = mysqlPullToParsedSql(res);
+      if (!parsed || parsed.totalRows === 0) {
+        setMysqlFeedback(`Connected to ${res.database}, no rows found to pull yet.`);
+        return;
+      }
+      setParsedSql(parsed);
+      setSqlFileName(`MySQL: ${res.database || mysqlConfig.dbName}`);
+      setMysqlFeedback(
+        `Loaded ${parsed.totalRows} row(s) from MySQL. Review and click "Restore Database" below to sync into Cloud Firestore.`
+      );
+    } catch (err) {
+      setMysqlError(err instanceof Error ? err.message : 'Pull from MySQL failed.');
+    } finally {
+      setPullingMysql(false);
+    }
   };
 
   const handleCopyMysqlSnippet = async () => {
     const snippet = [
       '<?php',
       `define('DB_HOST', '${escapePhpSingleQuote(mysqlConfig.host.trim() || 'localhost')}');`,
+      `define('DB_PORT', '${mysqlConfig.port || 3306}');`,
       `define('DB_NAME', '${escapePhpSingleQuote(mysqlConfig.dbName.trim() || 'flybook_db')}');`,
       `define('DB_USER', '${escapePhpSingleQuote(mysqlConfig.user.trim())}');`,
       `define('DB_PASS', '${escapePhpSingleQuote(mysqlConfig.pass)}');`,
@@ -407,17 +503,18 @@ export const SettingsView: React.FC<Props> = ({
         </form>
       </section>
 
-      {/* Second Database Configuration (MySQL) */}
+      {/* Second Database Configuration (MySQL Live Sync) */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 space-y-4">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <Server className="h-5 w-5 text-[#1B2A4A] dark:text-slate-300 shrink-0 mt-0.5" />
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                Second Database Configuration (MySQL)
+                Second Database Configuration (MySQL Sync)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Configure your local MySQL target settings for SQL backups and PHP setup. Saved privately on this device.
+                Connect your MySQL database to save, push, pull, and auto-sync all FlyBook tables through the server API.
+                {mysqlServerEnv ? ' Server environment credentials detected.' : ''}
               </p>
             </div>
           </div>
@@ -432,20 +529,39 @@ export const SettingsView: React.FC<Props> = ({
         </div>
 
         <form onSubmit={handleSaveMysqlConfig} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                 DB_HOST
               </label>
               <input
                 type="text"
                 value={mysqlConfig.host}
-                onChange={(e) => setMysqlConfig((prev) => ({ ...prev, host: e.target.value }))}
-                placeholder="localhost"
+                onChange={(e) => onChangeMysqlConfig((prev) => ({ ...prev, host: e.target.value }))}
+                placeholder="localhost or db.yourdomain.com"
                 required
                 className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                DB_PORT
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={mysqlConfig.port}
+                onChange={(e) =>
+                  onChangeMysqlConfig((prev) => ({ ...prev, port: Number(e.target.value) || 3306 }))
+                }
+                placeholder="3306"
+                className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                 DB_NAME
@@ -453,7 +569,7 @@ export const SettingsView: React.FC<Props> = ({
               <input
                 type="text"
                 value={mysqlConfig.dbName}
-                onChange={(e) => setMysqlConfig((prev) => ({ ...prev, dbName: e.target.value }))}
+                onChange={(e) => onChangeMysqlConfig((prev) => ({ ...prev, dbName: e.target.value }))}
                 placeholder="flybook_db"
                 required
                 className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
@@ -466,7 +582,7 @@ export const SettingsView: React.FC<Props> = ({
               <input
                 type="text"
                 value={mysqlConfig.user}
-                onChange={(e) => setMysqlConfig((prev) => ({ ...prev, user: e.target.value }))}
+                onChange={(e) => onChangeMysqlConfig((prev) => ({ ...prev, user: e.target.value }))}
                 placeholder="root"
                 className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
               />
@@ -479,8 +595,8 @@ export const SettingsView: React.FC<Props> = ({
                 <input
                   type={showMysqlPass ? 'text' : 'password'}
                   value={mysqlConfig.pass}
-                  onChange={(e) => setMysqlConfig((prev) => ({ ...prev, pass: e.target.value }))}
-                  placeholder="(empty)"
+                  onChange={(e) => onChangeMysqlConfig((prev) => ({ ...prev, pass: e.target.value }))}
+                  placeholder={mysqlServerEnv ? '(using server env)' : '(empty)'}
                   autoComplete="off"
                   className="w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-10 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1B2A4A]"
                 />
@@ -496,43 +612,147 @@ export const SettingsView: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between py-2 border-t border-slate-100 dark:border-slate-800">
-            <div>
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                Use target DB name in SQL exports
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tag downloaded <span className="font-mono">.sql</span> files with <span className="font-mono">{mysqlConfig.dbName.trim() || 'flybook_db'}</span>.
-              </p>
+          <div className="space-y-3 py-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  Auto-sync changes to MySQL
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Automatically push updates to MySQL after a successful connection test.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mysqlConfig.autoSync}
+                onClick={() =>
+                  onChangeMysqlConfig((prev) => {
+                    const next = { ...prev, autoSync: !prev.autoSync };
+                    saveMysqlConfigMeta(next);
+                    return next;
+                  })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                  mysqlConfig.autoSync ? 'bg-[#15803D]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
+                    mysqlConfig.autoSync ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  Use SSL (for cloud MySQL)
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Enable TLS verification for remote cloud MySQL providers.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mysqlConfig.ssl}
+                onClick={() => onChangeMysqlConfig((prev) => ({ ...prev, ssl: !prev.ssl }))}
+                className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                  mysqlConfig.ssl ? 'bg-[#15803D]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
+                    mysqlConfig.ssl ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  Use target DB name in SQL exports
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Tag downloaded <span className="font-mono">.sql</span> files with{' '}
+                  <span className="font-mono">{mysqlConfig.dbName.trim() || 'flybook_db'}</span>.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mysqlConfig.enabled}
+                onClick={() => onChangeMysqlConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                  mysqlConfig.enabled ? 'bg-[#15803D]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
+                    mysqlConfig.enabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
-              role="switch"
-              aria-checked={mysqlConfig.enabled}
-              onClick={() => setMysqlConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
-              className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                mysqlConfig.enabled ? 'bg-[#15803D]' : 'bg-slate-300 dark:bg-slate-700'
-              }`}
+              disabled={testingMysql || pushingMysql || pullingMysql}
+              onClick={handleTestMysql}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
             >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
-                  mysqlConfig.enabled ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
+              <RefreshCw className={`h-3.5 w-3.5 ${testingMysql ? 'animate-spin' : ''}`} />
+              {testingMysql ? 'Testing...' : 'Test Connection'}
+            </button>
+            <button
+              type="button"
+              disabled={pushingMysql || testingMysql || pullingMysql}
+              onClick={handlePushToMysql}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-[#15803D] hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {pushingMysql ? 'Syncing...' : 'Sync Data to MySQL'}
+            </button>
+            <button
+              type="button"
+              disabled={pullingMysql || testingMysql || pushingMysql}
+              onClick={handlePullFromMysql}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B2A4A] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {pullingMysql ? 'Pulling...' : 'Pull from MySQL'}
             </button>
           </div>
 
-          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 px-3 py-2">
-            Note: Browser apps cannot connect directly to a local <span className="font-mono">localhost</span> MySQL server. These credentials stay saved locally for SQL export headers and PHP setup, while Cloud Firestore handles live storage and SQL backup restores below.
-          </p>
+          <div className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 px-3 py-2 space-y-1">
+            <p>
+              For security, passwords stay in memory only during your session (or set <span className="font-mono">MYSQL_HOST</span>, <span className="font-mono">MYSQL_DATABASE</span>, <span className="font-mono">MYSQL_USER</span>, and <span className="font-mono">MYSQL_PASSWORD</span> in your server environment).
+            </p>
+            <p>
+              Session state:{' '}
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                {mysqlConnected ? 'Connected' : 'Not tested'}
+              </span>
+              {mysqlAutoSyncing ? ' · Auto-syncing...' : ''}
+              {lastMysqlSyncAt ? ` · Last synced ${new Date(lastMysqlSyncAt).toLocaleString()}` : ''}
+            </p>
+          </div>
 
+          {(mysqlError || mysqlAutoSyncError) && (
+            <p className="text-xs text-[#B91C1C] dark:text-red-400">{mysqlError || mysqlAutoSyncError}</p>
+          )}
           {mysqlFeedback && (
             <p className="inline-flex items-center gap-1.5 text-xs text-[#15803D] dark:text-emerald-400">
-              <Check className="h-3.5 w-3.5" /> {mysqlFeedback}
+              <Check className="h-3.5 w-3.5 shrink-0" /> {mysqlFeedback}
             </p>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="submit"
               className="inline-flex items-center justify-center min-h-[42px] px-5 rounded-lg bg-[#1B2A4A] hover:bg-[#24365C] text-white text-sm font-medium cursor-pointer"

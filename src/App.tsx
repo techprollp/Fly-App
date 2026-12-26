@@ -80,6 +80,11 @@ import { FlyNcndView } from './components/FlyNcndView';
 import { Above10kView } from './components/Above10kView';
 import { MembersView } from './components/MembersView';
 import { UsersAdminView } from './components/UsersAdminView';
+import {
+  loadMysqlConfigMeta,
+  pushDataToMysql,
+  type MysqlConnectionConfig,
+} from './lib/mysqlSync';
 
 interface NavItem {
   id: AppTab;
@@ -191,6 +196,11 @@ function FlyBookApp() {
   const [members, setMembers] = useState<MemberEntry[]>([]);
   const [above10k, setAbove10k] = useState<Above10kEntry[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
+  const [mysqlConfig, setMysqlConfig] = useState<MysqlConnectionConfig>(() => loadMysqlConfigMeta());
+  const [mysqlConnected, setMysqlConnected] = useState(false);
+  const [lastMysqlSyncAt, setLastMysqlSyncAt] = useState<string | null>(null);
+  const [mysqlAutoSyncError, setMysqlAutoSyncError] = useState<string | null>(null);
+  const [mysqlAutoSyncing, setMysqlAutoSyncing] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -222,6 +232,8 @@ function FlyBookApp() {
     setNcndSettlements([]);
     setMembers([]);
     setAbove10k([]);
+    setMysqlConnected(false);
+    setMysqlAutoSyncError(null);
     setUser(null);
     setDataLoading(false);
   }, []);
@@ -348,6 +360,53 @@ function FlyBookApp() {
       unsubs.forEach((u) => u());
     };
   }, [user]);
+
+  // Debounced live Auto-Sync to MySQL when enabled and connected in this session
+  useEffect(() => {
+    if (!user || !mysqlConfig.autoSync || !mysqlConnected) return;
+    const timer = window.setTimeout(async () => {
+      setMysqlAutoSyncing(true);
+      setMysqlAutoSyncError(null);
+      try {
+        const res = await pushDataToMysql(mysqlConfig, {
+          bills,
+          coins,
+          members,
+          notes,
+          denominations,
+          dayStates,
+          ncndSettlements,
+          above10k,
+          currency,
+          dualDbEnabled,
+        });
+        if (res.ok && res.syncedAt) {
+          setLastMysqlSyncAt(res.syncedAt);
+        } else if (!res.ok) {
+          setMysqlAutoSyncError(res.error || 'MySQL auto-sync failed.');
+        }
+      } catch (err) {
+        setMysqlAutoSyncError(err instanceof Error ? err.message : 'MySQL auto-sync failed.');
+      } finally {
+        setMysqlAutoSyncing(false);
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    mysqlConfig,
+    mysqlConnected,
+    bills,
+    coins,
+    members,
+    notes,
+    denominations,
+    dayStates,
+    ncndSettlements,
+    above10k,
+    currency,
+    dualDbEnabled,
+  ]);
 
   const handleSignOut = useCallback(async () => {
     setMoreSheetOpen(false);
@@ -817,6 +876,14 @@ function FlyBookApp() {
                     ncndSettlements={ncndSettlements}
                     members={members}
                     above10k={above10k}
+                    mysqlConfig={mysqlConfig}
+                    onChangeMysqlConfig={setMysqlConfig}
+                    mysqlConnected={mysqlConnected}
+                    onChangeMysqlConnected={setMysqlConnected}
+                    lastMysqlSyncAt={lastMysqlSyncAt}
+                    onChangeLastMysqlSyncAt={setLastMysqlSyncAt}
+                    mysqlAutoSyncing={mysqlAutoSyncing}
+                    mysqlAutoSyncError={mysqlAutoSyncError}
                   />
                 )}
               </div>
