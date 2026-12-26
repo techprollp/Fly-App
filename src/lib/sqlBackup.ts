@@ -5,6 +5,7 @@ import {
   calcDenomTotal,
   isFlyNcndBill,
   memberIdFromName,
+  type Above10kEntry,
   type BillEntry,
   type BillType,
   type CoinEntry,
@@ -70,6 +71,7 @@ export interface SqlBackupData {
   denominations: DenominationEntry[];
   dayStates: DayStateEntry[];
   ncndSettlements: NcndSettlementEntry[];
+  above10k: Above10kEntry[];
   currency: CurrencyCode;
   dualDbEnabled: boolean;
 }
@@ -177,6 +179,16 @@ export function buildSqlDump(data: SqlBackupData, mysqlOpts?: MysqlExportOptions
     '  note TEXT',
     ');',
     '',
+    'CREATE TABLE IF NOT EXISTS above_10k (',
+    '  id TEXT PRIMARY KEY,',
+    '  date TEXT NOT NULL,',
+    '  member_name TEXT NOT NULL,',
+    '  pv_no TEXT NOT NULL,',
+    '  customer_name TEXT NOT NULL,',
+    '  amount NUMERIC NOT NULL,',
+    '  note TEXT',
+    ');',
+    '',
     `INSERT INTO settings (id, currency, dual_db_enabled) VALUES ('main', ${sqlVal(data.currency)}, ${sqlVal(data.dualDbEnabled)});`,
     ''
   );
@@ -230,6 +242,13 @@ export function buildSqlDump(data: SqlBackupData, mysqlOpts?: MysqlExportOptions
     );
   }
   if (data.ncndSettlements.length) lines.push('');
+
+  for (const a of data.above10k) {
+    lines.push(
+      `INSERT INTO above_10k (id, date, member_name, pv_no, customer_name, amount, note) VALUES (${sqlVal(a.id)}, ${sqlVal(a.date)}, ${sqlVal(a.memberName)}, ${sqlVal(a.pvNo)}, ${sqlVal(a.customerName)}, ${sqlVal(a.amount)}, ${sqlVal(a.note)});`
+    );
+  }
+  if (data.above10k.length) lines.push('');
 
   lines.push('COMMIT;');
   return lines.join('\n');
@@ -504,6 +523,7 @@ export interface ParsedSqlDump {
   denominations: Record<string, SqlScalar>[];
   dayStates: Record<string, SqlScalar>[];
   ncndSettlements: Record<string, SqlScalar>[];
+  above10k: Record<string, SqlScalar>[];
   settings: Record<string, SqlScalar> | null;
   totalRows: number;
   sourceFormat: 'flybook' | 'mysql' | 'mixed';
@@ -543,6 +563,7 @@ export function parseSqlDump(sqlText: string): ParsedSqlDump {
     denominations: [],
     dayStates: [],
     ncndSettlements: [],
+    above10k: [],
     settings: null,
     totalRows: 0,
     sourceFormat: 'flybook',
@@ -776,6 +797,34 @@ export function parseSqlDump(sqlText: string): ParsedSqlDump {
           break;
         }
 
+        case 'above_10k':
+          sawFlybook = true;
+          result.above10k.push(row);
+          result.totalRows++;
+          break;
+
+        case 'abou10k_entries':
+        case 'above10k_entries': {
+          sawMysql = true;
+          const date = normalizeDateKey(asStr(row.entry_date ?? row.date));
+          const memberName = asStr(row.member_name).trim();
+          const pvNo = asStr(row.pv_no).trim();
+          const customerName = asStr(row.customer_name).trim();
+          const amount = asNum(row.amount);
+          if (!date || !memberName || !pvNo || !customerName || amount <= 0) break;
+          result.above10k.push({
+            id: `a10k_${asStr(row.id, `${result.above10k.length + 1}`)}`,
+            date,
+            member_name: memberName,
+            pv_no: pvNo,
+            customer_name: customerName,
+            amount,
+            note: normalizeNewlines(asStr(row.notes ?? row.note)).trim(),
+          });
+          result.totalRows++;
+          break;
+        }
+
         case 'settings':
           sawFlybook = true;
           result.settings = row;
@@ -904,7 +953,7 @@ interface WriteOp {
   id: string;
   createData: Record<string, unknown>;
   updateData: Record<string, unknown>;
-  mirrorStore: 'bills' | 'coins' | 'members' | 'notes' | 'denominations' | 'dayStates' | 'ncndSettlements';
+  mirrorStore: 'bills' | 'coins' | 'members' | 'notes' | 'denominations' | 'dayStates' | 'ncndSettlements' | 'above10k';
   mirrorData: { id: string } & Record<string, unknown>;
 }
 
@@ -1156,6 +1205,34 @@ export async function restoreSqlDump(
     });
   });
 
+  const above10kOps: WriteOp[] = [];
+  parsed.above10k.forEach((row, idx) => {
+    const date = normalizeDateKey(asStr(row.date ?? row.entry_date));
+    const memberName = clampStr(asStr(row.member_name), FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
+    const pvNo = clampStr(asStr(row.pv_no), FIELD_LIMITS.PV_NO_MAX);
+    const customerName = clampStr(asStr(row.customer_name), FIELD_LIMITS.CUSTOMER_NAME_MAX);
+    const amount = clampPositiveAmount(asNum(row.amount));
+    if (!isValidDateKey(date) || !memberName || !pvNo || !customerName || amount <= 0) return;
+
+    const id = sanitizeId(asStr(row.id), 'sql_a10k', idx);
+    const updateData = {
+      date,
+      memberName,
+      pvNo,
+      customerName,
+      amount,
+      note: clampStr(asStr(row.note ?? row.notes), FIELD_LIMITS.BILL_NOTE_MAX),
+    };
+    above10kOps.push({
+      collectionName: 'wsAbove10k',
+      id,
+      createData: { ownerId: uid, ...updateData },
+      updateData,
+      mirrorStore: 'above10k',
+      mirrorData: { id, ownerId: uid, ...updateData },
+    });
+  });
+
   const uniqueBillOps = dedupeOpsById(billOps);
   const uniqueMemberOps = dedupeOpsById(memberOps);
   const uniqueCoinOps = dedupeOpsById(coinOps);
@@ -1163,6 +1240,7 @@ export async function restoreSqlDump(
   const uniqueDenomOps = dedupeOpsById(denomOps);
   const uniqueDayOps = dedupeOpsById(dayOps);
   const uniqueNcndOps = dedupeOpsById(candidateNcndOps);
+  const uniqueAbove10kOps = dedupeOpsById(above10kOps);
 
   const progressState = {
     done: 0,
@@ -1174,6 +1252,7 @@ export async function restoreSqlDump(
       uniqueDenomOps.length +
       uniqueDayOps.length +
       uniqueNcndOps.length +
+      uniqueAbove10kOps.length +
       (isAdmin && parsed.settings ? 1 : 0),
   };
 
@@ -1222,7 +1301,16 @@ export async function restoreSqlDump(
     onProgress
   );
 
-  // 8. Settings (admin only)
+  // 8. Above 10k Payments
+  totalRestored += await commitOpsInBatches(
+    uniqueAbove10kOps,
+    dualDb,
+    'Above 10k payments',
+    progressState,
+    onProgress
+  );
+
+  // 9. Settings (admin only)
   if (isAdmin && parsed.settings) {
     const curRaw = asStr(parsed.settings.currency, 'AED').toUpperCase();
     const currency: CurrencyCode = CURRENCIES.includes(curRaw as CurrencyCode)

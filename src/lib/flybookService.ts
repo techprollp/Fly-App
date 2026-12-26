@@ -651,3 +651,102 @@ export async function setDayState(
     handleFirestoreError(err, OperationType.WRITE, `wsDayStates/${dateKey}`);
   }
 }
+
+// ---------- Above 10k Payments ----------
+export interface Above10kInput {
+  date: string;
+  memberName: string;
+  pvNo: string;
+  customerName: string;
+  amount: number;
+  note: string;
+}
+
+export async function createAbove10kEntry(
+  uid: string,
+  input: Above10kInput,
+  dualDb: boolean
+): Promise<string> {
+  if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
+  const memberName = clampStr(input.memberName, FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
+  const pvNo = clampStr(input.pvNo, FIELD_LIMITS.PV_NO_MAX);
+  const customerName = clampStr(input.customerName, FIELD_LIMITS.CUSTOMER_NAME_MAX);
+  const amount = clampPositiveAmount(input.amount);
+  const note = clampStr(input.note, FIELD_LIMITS.BILL_NOTE_MAX);
+
+  if (!memberName) throw new Error('Member name is required.');
+  if (!pvNo) throw new Error('PV No is required.');
+  if (!customerName) throw new Error('Customer name is required.');
+  if (amount <= 0) throw new Error('Enter a valid amount greater than 0.');
+
+  const ref = doc(collection(db, 'wsAbove10k'));
+  const payload = {
+    ownerId: uid,
+    date: input.date,
+    memberName,
+    pvNo,
+    customerName,
+    amount,
+    note,
+  };
+
+  try {
+    await setDoc(ref, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'above10k', ref.id, { id: ref.id, ...payload }, 'create');
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `wsAbove10k/${ref.id}`);
+  }
+}
+
+export async function updateAbove10kEntry(
+  uid: string,
+  id: string,
+  input: Above10kInput,
+  dualDb: boolean
+): Promise<void> {
+  if (!isValidDateKey(input.date)) throw new Error('Invalid date format.');
+  const memberName = clampStr(input.memberName, FIELD_LIMITS.MEMBER_NAME_MAX).replace(/\s+/g, ' ');
+  const pvNo = clampStr(input.pvNo, FIELD_LIMITS.PV_NO_MAX);
+  const customerName = clampStr(input.customerName, FIELD_LIMITS.CUSTOMER_NAME_MAX);
+  const amount = clampPositiveAmount(input.amount);
+  const note = clampStr(input.note, FIELD_LIMITS.BILL_NOTE_MAX);
+
+  if (!memberName) throw new Error('Member name is required.');
+  if (!pvNo) throw new Error('PV No is required.');
+  if (!customerName) throw new Error('Customer name is required.');
+  if (amount <= 0) throw new Error('Enter a valid amount greater than 0.');
+
+  const updates = {
+    date: input.date,
+    memberName,
+    pvNo,
+    customerName,
+    amount,
+    note,
+  };
+
+  try {
+    await updateDoc(doc(db, 'wsAbove10k', id), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+    void mirrorPut(dualDb, 'above10k', id, { id, ownerId: uid, ...updates }, 'update');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `wsAbove10k/${id}`);
+  }
+}
+
+export async function deleteAbove10kEntry(_uid: string, id: string, dualDb: boolean): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'wsAbove10k', id));
+    void mirrorDelete(dualDb, 'above10k', id);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `wsAbove10k/${id}`);
+  }
+}
+

@@ -122,6 +122,8 @@ export const FIELD_LIMITS = {
   DAY_NOTE_MAX: 300,
   NCND_NOTE_MAX: 300,
   MEMBER_PHONE_MAX: 40,
+  PV_NO_MAX: 80,
+  CUSTOMER_NAME_MAX: 160,
   DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   TIME_PATTERN: /^[0-9]{2}:[0-9]{2}$/,
   AMOUNT_MAX: 100000000,
@@ -237,6 +239,19 @@ export interface MemberEntry {
   name: string;
   nameLower: string;
   phone: string;
+  note: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Above10kEntry {
+  id: string;
+  ownerId: string;
+  date: string;
+  memberName: string;
+  pvNo: string;
+  customerName: string;
+  amount: number;
   note: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;

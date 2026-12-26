@@ -3,6 +3,7 @@ import { Check, Copy, Database, Download, Eye, EyeOff, Moon, RefreshCw, Server, 
 import {
   CURRENCIES,
   FIELD_LIMITS,
+  type Above10kEntry,
   type BillEntry,
   type CoinEntry,
   type CurrencyCode,
@@ -77,6 +78,7 @@ interface Props {
   dayStates: DayStateEntry[];
   ncndSettlements: NcndSettlementEntry[];
   members: MemberEntry[];
+  above10k: Above10kEntry[];
 }
 
 export const SettingsView: React.FC<Props> = ({
@@ -92,6 +94,7 @@ export const SettingsView: React.FC<Props> = ({
   dayStates,
   ncndSettlements,
   members,
+  above10k,
 }) => {
   const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
   const [currency, setCurrency] = useState<CurrencyCode>(profile?.currency ?? 'AED');
@@ -159,6 +162,7 @@ export const SettingsView: React.FC<Props> = ({
       await mirrorBulkReplace('dayStates', dayStates as unknown as Array<{ id: string } & Record<string, unknown>>);
       await mirrorBulkReplace('ncndSettlements', ncndSettlements as unknown as Array<{ id: string } & Record<string, unknown>>);
       await mirrorBulkReplace('members', members as unknown as Array<{ id: string } & Record<string, unknown>>);
+      await mirrorBulkReplace('above10k', above10k as unknown as Array<{ id: string } & Record<string, unknown>>);
       await refreshStats();
       setFeedback('Secondary backup mirror refreshed.');
     } finally {
@@ -227,6 +231,7 @@ export const SettingsView: React.FC<Props> = ({
         denominations,
         dayStates,
         ncndSettlements,
+        above10k,
         currency,
         dualDbEnabled,
       },
@@ -613,6 +618,7 @@ export const SettingsView: React.FC<Props> = ({
                 NCND: {parsedSql.ncndSettlements.length}
                 {parsedSql.rawFlyNcndEntries > 0 ? `/${parsedSql.rawFlyNcndEntries}` : ''}
               </span>
+              <span>10k+: {parsedSql.above10k.length}</span>
               <span>Settings: {parsedSql.settings ? 1 : 0}</span>
             </div>
 

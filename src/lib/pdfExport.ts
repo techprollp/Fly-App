@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   AED_DENOMINATIONS,
+  type Above10kEntry,
   type BillEntry,
   type CoinEntry,
   type CurrencyCode,
@@ -845,73 +846,47 @@ export function exportNcndPdf(
 }
 
 export function exportAbove10kPdf(
-  bills: BillEntry[],
-  thresholdLabel: string,
+  entries: Above10kEntry[],
+  periodLabel: string,
   accountName: string,
   currency: CurrencyCode
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const totalDebit = bills.filter((b) => b.type === 'debit').reduce((s, b) => s + b.amount, 0);
-  const totalCredit = bills.filter((b) => b.type === 'credit').reduce((s, b) => s + b.amount, 0);
-  const hasCredit = totalCredit > 0;
-  const net = hasCredit ? totalCredit - totalDebit : totalDebit;
+  const totalAmount = entries.reduce((s, e) => s + e.amount, 0);
 
   let y = drawSimpleHeader(
     doc,
-    `Period: All dates (${thresholdLabel}) - ${accountName}`,
-    `Balance : ${currency} ${formatNumber(Math.abs(net))}`
+    `Above 10k Payments · ${periodLabel} - ${accountName}`,
+    `Total : ${currency} ${formatNumber(totalAmount)}`
   );
 
   y = drawKeyTotals(doc, y, [
-    { label: 'Debit', value: `${currency} ${formatNumber(totalDebit)}` },
-    hasCredit ? { label: 'Credit', value: `${currency} ${formatNumber(totalCredit)}` } : { label: '', value: '' },
-    { label: 'Net', value: `${currency} ${formatNumber(net)}`, highlight: true },
+    { label: 'Entries', value: String(entries.length) },
+    { label: '', value: '' },
+    { label: 'Total Amount', value: `${currency} ${formatNumber(totalAmount)}`, highlight: true },
   ]);
 
-  const aboveTickIdx = hasCredit ? 7 : 6;
   autoTable(doc, {
     ...baseTableOptions,
     startY: y,
-    head: hasCredit
-      ? [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Credit', 'Notes', '']]
-      : [['#', 'Date', 'Bill Name', 'Category', 'Debit', 'Notes', '']],
+    head: [['#', 'Date', 'Member Name', 'PV No', 'Customer Name', `Amount (${currency})`, 'Notes']],
     body:
-      bills.length > 0
-        ? bills.map((b, idx) => {
-            const row = [
-              String(idx + 1),
-              formatDateDMY(b.date),
-              b.title,
-              (b.category || '').trim() || '-',
-              b.type === 'debit' ? formatNumber(b.amount) : '',
-            ];
-            if (hasCredit) row.push(b.type === 'credit' ? formatNumber(b.amount) : '');
-            row.push(combineBillNote(b));
-            row.push('');
-            return row;
-          })
-        : [hasCredit ? ['-', '-', 'No bills above threshold.', '-', '-', '-', '-', ''] : ['-', '-', 'No bills above threshold.', '-', '-', '-', '']],
-    columnStyles: hasCredit
-      ? {
-          0: { cellWidth: 8 },
-          1: { cellWidth: 20 },
-          4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
-          5: { halign: 'right', cellWidth: 24, textColor: CREDIT_GREEN, fontStyle: 'bold' },
-          7: { cellWidth: 8, halign: 'center' },
-        }
-      : {
-          0: { cellWidth: 8 },
-          1: { cellWidth: 20 },
-          4: { halign: 'right', cellWidth: 24, textColor: DEBIT_RED, fontStyle: 'bold' },
-          6: { cellWidth: 8, halign: 'center' },
-        },
-    didDrawCell: (data) => {
-      if (data.column.index !== aboveTickIdx) return;
-      if (data.section === 'head') {
-        drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, false);
-      } else if (data.section === 'body' && bills[data.row.index]?.checked) {
-        drawTickBadge(doc, data.cell.x, data.cell.y, data.cell.width, data.cell.height, true);
-      }
+      entries.length > 0
+        ? entries.map((e, idx) => [
+            String(idx + 1),
+            formatDateDMY(e.date),
+            e.memberName,
+            e.pvNo,
+            e.customerName,
+            formatNumber(e.amount),
+            (e.note || '').trim() || '-',
+          ])
+        : [['-', '-', 'No above 10k payments recorded.', '-', '-', '-', '-']],
+    columnStyles: {
+      0: { cellWidth: 8 },
+      1: { cellWidth: 20 },
+      3: { cellWidth: 24, font: 'courier' },
+      5: { halign: 'right', cellWidth: 26, textColor: DEBIT_RED, fontStyle: 'bold' },
     },
   });
 
@@ -919,9 +894,9 @@ export function exportAbove10kPdf(
     doc,
     getLastTableY(doc, y + 12) + 2,
     'GRAND TOTAL',
-    `${currency} ${formatNumber(Math.abs(net))}`
+    `${currency} ${formatNumber(totalAmount)}`
   );
 
   addSimpleFooters(doc);
-  doc.save(safeFilename('Above_10k_Report', new Date().toISOString().slice(0, 10)));
+  doc.save(safeFilename('Above_10k_Payments', new Date().toISOString().slice(0, 10)));
 }

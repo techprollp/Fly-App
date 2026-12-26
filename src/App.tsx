@@ -47,6 +47,7 @@ import {
   type BillEntry,
   type CoinEntry,
   type CurrencyCode,
+  type Above10kEntry,
   type DayStateEntry,
   type DenominationEntry,
   type MemberEntry,
@@ -188,6 +189,7 @@ function FlyBookApp() {
   const [dayStates, setDayStates] = useState<DayStateEntry[]>([]);
   const [ncndSettlements, setNcndSettlements] = useState<NcndSettlementEntry[]>([]);
   const [members, setMembers] = useState<MemberEntry[]>([]);
+  const [above10k, setAbove10k] = useState<Above10kEntry[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
 
   useEffect(() => {
@@ -219,6 +221,7 @@ function FlyBookApp() {
     setDayStates([]);
     setNcndSettlements([]);
     setMembers([]);
+    setAbove10k([]);
     setUser(null);
     setDataLoading(false);
   }, []);
@@ -333,6 +336,11 @@ function FlyBookApp() {
       }),
       onSnapshot(query(collection(db, 'wsMembers'), limit(1000)), (snap) => {
         setMembers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MemberEntry, 'id'>) })));
+      }),
+      onSnapshot(query(collection(db, 'wsAbove10k'), limit(1000)), (snap) => {
+        setAbove10k(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Above10kEntry, 'id'>) }))
+        );
       }),
     ];
 
@@ -720,8 +728,8 @@ function FlyBookApp() {
                     isDayOpen={isDayOpen}
                     currency={currency}
                     dualDbEnabled={dualDbEnabled}
-                    bills={bills}
-                    onOpenNcndPage={() => navigate('fly-ncnd')}
+                    entries={above10k}
+                    members={members}
                     onOpenDayPage={() => navigate('day-open')}
                   />
                 )}
@@ -808,6 +816,7 @@ function FlyBookApp() {
                     dayStates={dayStates}
                     ncndSettlements={ncndSettlements}
                     members={members}
+                    above10k={above10k}
                   />
                 )}
               </div>

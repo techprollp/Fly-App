@@ -213,6 +213,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAbove10kEntry(data) {
+      return data.keys().hasAll(['ownerId', 'date', 'memberName', 'pvNo', 'customerName', 'amount', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'memberName', 'pvNo', 'customerName', 'amount', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isValidDateStr(data.date)
+        && isBoundedString(data.memberName, 1, 100)
+        && isBoundedString(data.pvNo, 1, 80)
+        && isBoundedString(data.customerName, 1, 160)
+        && isPosNumber(data.amount, 100000000)
+        && isBoundedString(data.note, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------- Non-PII First-Run Bootstrap Marker ----------
     match /workspaceMeta/{docId} {
       allow get: if docId == 'bootstrap';
@@ -430,6 +444,25 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'note', 'updatedAt']);
       allow delete: if isActiveUser() && isValidId(memberId);
+    }
+
+    match /wsAbove10k/{entryId} {
+      allow get: if isActiveUser() && isValidId(entryId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser()
+        && isValidId(entryId)
+        && isValidAbove10kEntry(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveUser()
+        && isValidId(entryId)
+        && isValidAbove10kEntry(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'memberName', 'pvNo', 'customerName', 'amount', 'note', 'updatedAt']);
+      allow delete: if isActiveUser() && isValidId(entryId);
     }
   }
 }
